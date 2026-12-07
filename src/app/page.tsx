@@ -21,11 +21,13 @@ import {
   KeyRound,
   Layers,
   Lightbulb,
+  Lock,
   Plus,
   RefreshCw,
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Tag,
   Target,
@@ -49,7 +51,8 @@ import {
 import { getPythonSdk, getTypeScriptSdk } from "@/lib/sdkTemplates";
 
 type Provider = "OpenAI" | "Anthropic" | "Google";
-type ActiveSector = "plans" | "telemetry" | "analytics" | "vault" | "webhooks";
+type ActiveSector = "landing" | "telemetry" | "analytics" | "vault" | "webhooks";
+type PlanId = "starter" | "guardrail" | "done-with-you";
 type SdkLanguage = "typescript" | "python" | "curl";
 type AnalysisGoal =
   | "cost_optimization"
@@ -121,6 +124,22 @@ interface ColumnStats {
   trendSlope: number;
 }
 
+interface PlanEntitlements {
+  id: PlanId;
+  name: string;
+  price: string;
+  cadence: string;
+  tag: string;
+  summary: string;
+  maxKeys: number;
+  canAccessTelemetry: boolean;
+  canAccessWebhooks: boolean;
+  canExportReport: boolean;
+  canUseFinopsSim: boolean;
+  defaultSector: ActiveSector;
+  features: string[];
+}
+
 const DEMO_KEY = "vk_live_demo_9912";
 
 const MODEL_META: Record<string, { provider: Provider; baseLatency: number }> = {
@@ -159,21 +178,26 @@ const GOAL_META: Record<
   },
 };
 
-const PLANS = [
+const PLANS: PlanEntitlements[] = [
   {
     id: "starter",
     name: "Starter Pilot",
     price: "$0",
     cadence: "2-week trial",
-    tag: "Best for testing",
+    tag: "Data & CSV hygiene only",
     summary:
-      "Connect one workflow or dataset, test live telemetry, and clean messy CSV/JSON exports.",
-    targetSector: "analytics" as ActiveSector,
+      "Clean messy CSV/JSON spreadsheets, check data health scores, run group charts, and export cleaned CSV files. Live AI telemetry & webhook alerts are locked.",
+    maxKeys: 1,
+    canAccessTelemetry: false,
+    canAccessWebhooks: false,
+    canExportReport: false,
+    canUseFinopsSim: false,
+    defaultSector: "analytics",
     features: [
-      "Up to 25,000 telemetry events",
-      "CSV & JSON auto-cleaning + health score",
-      "1 departmental API key + sample SDK",
-      "CSV & Markdown report export",
+      "5-Stage Data Analytics & CSV/JSON cleaning",
+      "Cleaned CSV export (Executive MD locked)",
+      "Up to 1 API key in Vault",
+      "Locked: Live AI Telemetry & Webhook Alerts",
     ],
   },
   {
@@ -181,15 +205,20 @@ const PLANS = [
     name: "Guardrail Pro",
     price: "$49",
     cadence: "/ month",
-    tag: "Most popular",
+    tag: "Most popular • Full self-serve",
     summary:
-      "For teams running AI APIs or operational pipelines that need spend caps, latency alerts, and cost splits.",
-    targetSector: "telemetry" as ActiveSector,
+      "Unlocks Live AI Telemetry (spend, tokens, P50/P95 latency, provider split), FinOps 90-day simulator, Executive Report exports, and up to 5 keys.",
+    maxKeys: 5,
+    canAccessTelemetry: true,
+    canAccessWebhooks: false,
+    canExportReport: true,
+    canUseFinopsSim: true,
+    defaultSector: "telemetry",
     features: [
-      "Multi-provider spend split & model leaderboard",
-      "Real-time budget cap + latency SLA webhooks",
-      "Up to 10 active API keys across teams",
-      "90-day FinOps burn & routing simulator",
+      "Everything in Starter Pilot + Executive Report MD",
+      "Live AI Telemetry, model leaderboard & SDK hub",
+      "90-Day FinOps burn & routing simulator",
+      "Up to 5 API keys (Automated Webhooks locked)",
     ],
   },
   {
@@ -197,16 +226,39 @@ const PLANS = [
     name: "Done-With-You Setup",
     price: "$199",
     cadence: "setup + $79/mo",
-    tag: "Hands-off rollout",
+    tag: "All services unlocked",
     summary:
-      "We wire your app/data pipeline, set alert guardrails, and deliver monthly cost & ops audits.",
-    targetSector: "webhooks" as ActiveSector,
+      "Full access across every module: Live Telemetry, 5-Stage Data Analytics, unlimited keys, and automated Slack/webhook SLA & spend alerts.",
+    maxKeys: 999,
+    canAccessTelemetry: true,
+    canAccessWebhooks: true,
+    canExportReport: true,
+    canUseFinopsSim: true,
+    defaultSector: "webhooks",
     features: [
-      "Custom telemetry & webhook alert wiring",
-      "Baseline cost & CSV data hygiene audit",
-      "Unlimited team keys & custom thresholds",
-      "Monthly optimization & reporting review",
+      "All services unlocked: Telemetry, Analytics, Vault & Alerts",
+      "Automated SLA & spend cap webhook dispatches",
+      "Unlimited departmental API keys",
+      "Hands-off setup & monthly cost/ops audit",
     ],
+  },
+];
+
+const HOW_IT_WORKS = [
+  {
+    step: "01",
+    title: "Choose Your Plan & Scope",
+    desc: "Pick Starter Pilot for CSV cleanup, Guardrail Pro for AI cost & latency observability, or Done-With-You for full automated alerting and setup.",
+  },
+  {
+    step: "02",
+    title: "Ingest API Calls or Upload Data",
+    desc: "Stream OpenAI, Anthropic, and Gemini calls via our SDK/REST endpoint or drop in messy CSV/JSON files with duplicates and missing values.",
+  },
+  {
+    step: "03",
+    title: "Catch Waste Before It Compounds",
+    desc: "Spot expensive models, P95 latency spikes, and Z-score anomalies—then trigger webhooks or export clean reports in one click.",
   },
 ];
 
@@ -262,8 +314,11 @@ export default function VektorisDashboard() {
   const [apiKeys, setApiKeys] = useState<OrgApiKey[]>([]);
   const [webhookRules, setWebhookRules] = useState<WebhookRule[]>([]);
   const [webhookEvents, setWebhookEvents] = useState<WebhookEventLog[]>([]);
-  const [activeSector, setActiveSector] = useState<ActiveSector>("plans");
-  const [selectedPlanId, setSelectedPlanId] = useState<string>("guardrail");
+
+  const [currentPlanId, setCurrentPlanId] = useState<PlanId>("starter");
+  const [activeSector, setActiveSector] = useState<ActiveSector>("landing");
+  const [lockedNotice, setLockedNotice] = useState<string>("");
+
   const [sdkLang, setSdkLang] = useState<SdkLanguage>("typescript");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [telemetrySearch, setTelemetrySearch] = useState<string>("");
@@ -293,7 +348,7 @@ export default function VektorisDashboard() {
   const [origin, setOrigin] = useState<string>("http://localhost:3000");
 
   const [analysisGoal, setAnalysisGoal] = useState<AnalysisGoal>("cost_optimization");
-  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("telemetry");
+  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("external_csv");
   const [externalRecords, setExternalRecords] = useState<RawRecord[]>(() =>
     parseCsvText(SAMPLE_DIRTY_CSV)
   );
@@ -303,6 +358,11 @@ export default function VektorisDashboard() {
   const [applyCleaning, setApplyCleaning] = useState<boolean>(true);
   const [selectedMetricCol, setSelectedMetricCol] = useState<string>("");
   const [selectedGroupCol, setSelectedGroupCol] = useState<string>("");
+
+  const activePlan = useMemo(
+    () => PLANS.find((p) => p.id === currentPlanId) ?? PLANS[0],
+    [currentPlanId]
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -360,8 +420,46 @@ export default function VektorisDashboard() {
     return () => clearInterval(interval);
   }, [loadLogs, loadKeys, loadWebhooks]);
 
+  function handleSelectPlan(planId: PlanId, navigateToDefault = true) {
+    const chosen = PLANS.find((p) => p.id === planId) ?? PLANS[0];
+    setCurrentPlanId(chosen.id);
+    setLockedNotice("");
+    if (chosen.id === "starter") {
+      setDataSourceMode("external_csv");
+    }
+    if (navigateToDefault) {
+      setActiveSector(chosen.defaultSector);
+    }
+  }
+
+  function handleNavigateSector(sector: ActiveSector) {
+    if (sector === "telemetry" && !activePlan.canAccessTelemetry) {
+      setLockedNotice(
+        `Live AI Telemetry is locked on ${activePlan.name}. Upgrade to Guardrail Pro or Done-With-You Setup to unlock.`
+      );
+      setActiveSector("landing");
+      return;
+    }
+    if (sector === "webhooks" && !activePlan.canAccessWebhooks) {
+      setLockedNotice(
+        `Automated SLA & Spend Webhooks are locked on ${activePlan.name}. Switch to Done-With-You Setup to enable alert webhooks.`
+      );
+      setActiveSector("landing");
+      return;
+    }
+    setLockedNotice("");
+    setActiveSector(sector);
+  }
+
   async function handleCreateKey(e: React.FormEvent) {
     e.preventDefault();
+    if (apiKeys.length >= activePlan.maxKeys) {
+      setLockedNotice(
+        `${activePlan.name} allows up to ${activePlan.maxKeys} API key(s). Upgrade your plan to mint more keys.`
+      );
+      return;
+    }
+    setLockedNotice("");
     setIsCreatingKey(true);
     try {
       const res = await fetch("/api/keys", {
@@ -396,6 +494,12 @@ export default function VektorisDashboard() {
 
   async function handleCreateWebhook(e: React.FormEvent) {
     e.preventDefault();
+    if (!activePlan.canAccessWebhooks) {
+      setLockedNotice(
+        `Webhook rules require Done-With-You Setup. Upgrade your plan to create alert webhooks.`
+      );
+      return;
+    }
     setIsSavingWh(true);
     try {
       const res = await fetch("/api/webhooks", {
@@ -420,6 +524,7 @@ export default function VektorisDashboard() {
   }
 
   async function handleToggleWebhook(id: string, nextActive: boolean) {
+    if (!activePlan.canAccessWebhooks) return;
     const res = await fetch("/api/webhooks", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -432,6 +537,7 @@ export default function VektorisDashboard() {
   }
 
   async function handleTestWebhook() {
+    if (!activePlan.canAccessWebhooks) return;
     const res = await fetch("/api/webhooks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -444,7 +550,7 @@ export default function VektorisDashboard() {
   }
 
   const rawDataset: RawRecord[] = useMemo(() => {
-    if (dataSourceMode === "external_csv") {
+    if (dataSourceMode === "external_csv" || !activePlan.canAccessTelemetry) {
       return externalRecords;
     }
     return logs.map((l) => ({
@@ -457,7 +563,7 @@ export default function VektorisDashboard() {
       latency_ms: l.latencyMs,
       cost_usd: Number(l.costUsd.toFixed(6)),
     }));
-  }, [dataSourceMode, externalRecords, logs]);
+  }, [dataSourceMode, activePlan.canAccessTelemetry, externalRecords, logs]);
 
   const { preparedDataset, cleaningReport } = useMemo<{
     preparedDataset: RawRecord[];
@@ -734,7 +840,7 @@ export default function VektorisDashboard() {
   const executiveInsights = useMemo(() => {
     if (preparedDataset.length === 0) {
       return [
-        "No records loaded yet. Switch to External Sample CSV or ingest live telemetry to run the 5-stage analysis pipeline.",
+        "No records loaded yet. Load the sample CSV or ingest live telemetry to run the 5-stage analysis pipeline.",
       ];
     }
 
@@ -981,10 +1087,17 @@ export default function VektorisDashboard() {
   }
 
   function handleExportExecutiveReport() {
+    if (!activePlan.canExportReport) {
+      setLockedNotice(
+        `Executive Report (.md) export is unlocked on Guardrail Pro and Done-With-You Setup.`
+      );
+      return;
+    }
     const goalInfo = GOAL_META[analysisGoal];
     const lines = [
       `# VEKTORIS ENTERPRISE DATA ANALYSIS REPORT`,
       `Generated: ${new Date().toISOString()}`,
+      `Plan Tier: ${activePlan.name} (${activePlan.price} ${activePlan.cadence})`,
       `Dataset Source: ${
         dataSourceMode === "external_csv" ? externalDatasetName : "Live AI Telemetry Stream"
       }`,
@@ -1051,6 +1164,7 @@ export default function VektorisDashboard() {
 
   async function handleLogCall(e: React.FormEvent) {
     e.preventDefault();
+    if (!activePlan.canAccessTelemetry) return;
     setIsSending(true);
     try {
       const meta = MODEL_META[selectedModel] ?? {
@@ -1082,26 +1196,27 @@ export default function VektorisDashboard() {
     }
   }
 
-  const activePlan = useMemo(
-    () => PLANS.find((p) => p.id === selectedPlanId) ?? PLANS[1],
-    [selectedPlanId]
-  );
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
       <div className="max-w-7xl mx-auto space-y-8">
         <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-800 pb-6">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium mb-2">
-              <Sparkles className="w-3.5 h-3.5" />
-              VEKTORIS • AI COST GUARDRAILS &amp; DATA ANALYTICS
+            <div className="inline-flex flex-wrap items-center gap-2 mb-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
+                <Sparkles className="w-3.5 h-3.5" />
+                VEKTORIS • PLAN-GATED AI &amp; DATA PLATFORM
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/35 text-purple-300 text-xs font-semibold">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Active Plan: {activePlan.name} ({activePlan.price})
+              </span>
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
-              Enterprise Intelligence &amp; Decision Command Center
+              Vektoris Command &amp; Analytics Platform
             </h1>
             <p className="text-slate-400 text-sm mt-1">
-              Stop surprise AI API bills, catch latency spikes early, and turn messy
-              CSV/JSON data into clean reports.
+              Full product overview, plan-based feature access, LLM spend/latency
+              observability, and automated data hygiene.
             </p>
           </div>
 
@@ -1109,19 +1224,19 @@ export default function VektorisDashboard() {
             <div className="inline-flex flex-wrap rounded-xl bg-slate-900 border border-slate-800 p-1">
               <button
                 type="button"
-                onClick={() => setActiveSector("plans")}
+                onClick={() => handleNavigateSector("landing")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  activeSector === "plans"
+                  activeSector === "landing"
                     ? "bg-purple-400 text-slate-950"
                     : "text-slate-300 hover:text-white"
                 }`}
               >
                 <Tag className="w-3.5 h-3.5" />
-                Plans
+                Overview &amp; Plans
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSector("analytics")}
+                onClick={() => handleNavigateSector("analytics")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "analytics"
                     ? "bg-sky-400 text-slate-950"
@@ -1133,19 +1248,25 @@ export default function VektorisDashboard() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSector("telemetry")}
+                onClick={() => handleNavigateSector("telemetry")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "telemetry"
                     ? "bg-emerald-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
+                    : activePlan.canAccessTelemetry
+                    ? "text-slate-300 hover:text-white"
+                    : "text-slate-500 hover:text-slate-300"
                 }`}
               >
-                <Activity className="w-3.5 h-3.5" />
+                {activePlan.canAccessTelemetry ? (
+                  <Activity className="w-3.5 h-3.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                )}
                 Live Telemetry
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSector("vault")}
+                onClick={() => handleNavigateSector("vault")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "vault"
                     ? "bg-amber-400 text-slate-950"
@@ -1153,18 +1274,24 @@ export default function VektorisDashboard() {
                 }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                Key Vault ({apiKeys.length})
+                Key Vault ({apiKeys.length}/{activePlan.maxKeys === 999 ? "∞" : activePlan.maxKeys})
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSector("webhooks")}
+                onClick={() => handleNavigateSector("webhooks")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "webhooks"
                     ? "bg-rose-400 text-slate-950"
-                    : "text-slate-300 hover:text-white"
+                    : activePlan.canAccessWebhooks
+                    ? "text-slate-300 hover:text-white"
+                    : "text-slate-500 hover:text-slate-300"
                 }`}
               >
-                <BellRing className="w-3.5 h-3.5" />
+                {activePlan.canAccessWebhooks ? (
+                  <BellRing className="w-3.5 h-3.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                )}
                 Alerts ({webhookEvents.length})
               </button>
             </div>
@@ -1181,10 +1308,18 @@ export default function VektorisDashboard() {
             <button
               type="button"
               onClick={handleExportExecutiveReport}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
+              className={`inline-flex items-center gap-1.5 text-xs border px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
+                activePlan.canExportReport
+                  ? "text-slate-200 bg-slate-900 hover:bg-slate-800 border-slate-700"
+                  : "text-slate-500 bg-slate-900/60 border-slate-800"
+              }`}
             >
-              <Download className="w-3.5 h-3.5 text-sky-400" />
-              Export Report
+              {activePlan.canExportReport ? (
+                <Download className="w-3.5 h-3.5 text-sky-400" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              Report MD
             </button>
 
             <button
@@ -1202,107 +1337,299 @@ export default function VektorisDashboard() {
           </div>
         </header>
 
-        {activeSector === "plans" ? (
-          <div className="space-y-8">
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-              <div className="lg:col-span-2 space-y-3">
-                <span className="inline-block text-xs font-semibold uppercase tracking-wider text-purple-400">
-                  What We Do
+        {lockedNotice && (
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl bg-amber-500/10 border border-amber-500/40 px-4 py-3 text-xs text-amber-200">
+            <div className="flex items-center gap-2.5">
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{lockedNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSelectPlan("done-with-you")}
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
+            >
+              Unlock All Services
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeSector === "landing" ? (
+          <div className="space-y-10">
+            <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-7 space-y-4">
+                <span className="inline-block text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  What Vektoris Does
                 </span>
-                <h2 className="text-2xl font-bold text-white">
-                  One workspace for AI API cost control and messy data cleanup.
+                <h2 className="text-3xl md:text-4xl font-bold text-white leading-tight">
+                  Stop surprise AI bills, slow endpoints, and messy spreadsheets.
                 </h2>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Vektoris tracks model spend, token burn, and latency per provider,
-                  triggers webhook alerts before budgets or SLAs blow up, and cleans
-                  raw CSV/JSON files with instant statistical summaries and exports.
+                <p className="text-sm md:text-base text-slate-300 leading-relaxed">
+                  Vektoris is an operations and observability platform built for teams
+                  shipping AI features and businesses working with raw CSV/JSON data.
+                  Instead of flying blind across provider dashboards or hand-fixing broken
+                  spreadsheets, Vektoris gives you real-time cost and latency tracking,
+                  automated data cleaning, statistical anomaly detection, API key
+                  governance, and alert webhooks—all unlocked by plan.
                 </p>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan(currentPlanId, true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-5 py-3 text-xs sm:text-sm transition cursor-pointer"
+                  >
+                    Enter {activePlan.name} Workspace
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan("done-with-you", true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-white font-semibold px-5 py-3 text-xs sm:text-sm transition cursor-pointer"
+                  >
+                    Preview Full Unlocked Suite
+                  </button>
+                </div>
               </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-                <p className="text-xs text-slate-400">Selected Tier</p>
-                <p className="text-lg font-bold text-white">
-                  {activePlan.name}{" "}
-                  <span className="text-emerald-400 font-mono text-sm">
-                    {activePlan.price} {activePlan.cadence}
+
+              <div className="lg:col-span-5 bg-slate-950 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-purple-300">
+                    PLAN ACCESS MATRIX
                   </span>
-                </p>
-                <p className="text-xs text-slate-400">{activePlan.summary}</p>
-                <button
-                  type="button"
-                  onClick={() => setActiveSector(activePlan.targetSector)}
-                  className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2 px-3 text-xs transition cursor-pointer"
-                >
-                  Open Demo Workspace
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                  <span className="text-xs font-mono text-emerald-400">
+                    {activePlan.name}
+                  </span>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
+                    <span className="text-slate-300">5-Stage Data &amp; CSV Cleaning</span>
+                    <span className="text-emerald-400 font-semibold">Included</span>
+                  </div>
+                  <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
+                    <span className="text-slate-300">Live AI Telemetry &amp; FinOps Sim</span>
+                    <span
+                      className={
+                        activePlan.canAccessTelemetry
+                          ? "text-emerald-400 font-semibold"
+                          : "text-amber-400 font-semibold"
+                      }
+                    >
+                      {activePlan.canAccessTelemetry ? "Unlocked" : "Pro / DWY Only"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
+                    <span className="text-slate-300">Departmental API Key Quota</span>
+                    <span className="text-sky-300 font-mono">
+                      {activePlan.maxKeys === 999
+                        ? "Unlimited"
+                        : `Up to ${activePlan.maxKeys} key(s)`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-300">Automated Alert Webhooks</span>
+                    <span
+                      className={
+                        activePlan.canAccessWebhooks
+                          ? "text-emerald-400 font-semibold"
+                          : "text-amber-400 font-semibold"
+                      }
+                    >
+                      {activePlan.canAccessWebhooks ? "Unlocked" : "DWY Plan Only"}
+                    </span>
+                  </div>
+                </div>
               </div>
             </section>
 
-            <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {PLANS.map((plan) => {
-                const isSelected = plan.id === selectedPlanId;
-                return (
+            <section className="space-y-4">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                  Core Capabilities
+                </span>
+                <h2 className="text-2xl font-bold text-white">
+                  What You Get Inside Vektoris
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Activity className="w-5 h-5 text-emerald-400" />
+                    <span className="text-[11px] font-mono text-emerald-400">
+                      Guardrail Pro+
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    Live LLM Telemetry
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Track spend per request, input/output tokens, P50/P95 latency, model
+                    leaderboards, and OpenAI / Anthropic / Google cost share.
+                  </p>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <BarChart3 className="w-5 h-5 text-sky-400" />
+                    <span className="text-[11px] font-mono text-sky-400">
+                      All Plans
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    5-Stage Data Analytics
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Upload CSV/JSON files, remove duplicates, median-impute missing cells,
+                    compute Z-score outliers and trend slopes, and export clean data.
+                  </p>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <KeyRound className="w-5 h-5 text-amber-400" />
+                    <span className="text-[11px] font-mono text-amber-300">
+                      Quota by Plan
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    API Key Vault
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Issue, activate, or revoke departmental{" "}
+                    <code className="text-emerald-300">vk_live_...</code> ingestion
+                    keys with limits enforced directly by your active plan tier.
+                  </p>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <BellRing className="w-5 h-5 text-rose-400" />
+                    <span className="text-[11px] font-mono text-rose-300">
+                      DWY Plan
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    SLA &amp; Spend Webhooks
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Arm latency SLA or spend cap triggers to fire JSON webhook alerts and
+                    keep an audit trail of every dispatched notification.
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8 space-y-6">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-purple-400">
+                  How It Works
+                </span>
+                <h2 className="text-2xl font-bold text-white">
+                  From Raw Traffic or Messy CSV to Actionable Decisions
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {HOW_IT_WORKS.map((item) => (
                   <div
-                    key={plan.id}
-                    className={`bg-slate-900 rounded-2xl p-6 border flex flex-col justify-between space-y-5 transition ${
-                      isSelected
-                        ? "border-emerald-500 ring-1 ring-emerald-500/40"
-                        : "border-slate-800"
-                    }`}
+                    key={item.step}
+                    className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-2"
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2.5 py-0.5 rounded-full">
-                          {plan.tag}
-                        </span>
-                        {isSelected && (
-                          <span className="text-xs font-mono text-emerald-400">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="text-xl font-bold text-white">{plan.name}</h3>
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-3xl font-bold text-white font-mono">
-                          {plan.price}
-                        </span>
-                        <span className="text-xs text-slate-400">{plan.cadence}</span>
-                      </div>
-                      <p className="text-xs text-slate-400 leading-relaxed">
-                        {plan.summary}
-                      </p>
+                    <span className="text-xs font-mono font-bold text-emerald-400">
+                      STEP {item.step}
+                    </span>
+                    <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                    <p className="text-xs text-slate-400 leading-relaxed">{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
 
-                      <ul className="space-y-2 pt-2 border-t border-slate-800/80">
-                        {plan.features.map((feat) => (
-                          <li
-                            key={feat}
-                            className="text-xs text-slate-200 flex items-start gap-2"
-                          >
-                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                            <span>{feat}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+            <section className="space-y-4">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  Plans &amp; Feature Gating
+                </span>
+                <h2 className="text-2xl font-bold text-white">
+                  Pick a Plan — Services Unlock Based on Your Tier
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  Click any plan below to switch your active tier live and test which
+                  tools and exports are unlocked or restricted.
+                </p>
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPlanId(plan.id);
-                        setActiveSector(plan.targetSector);
-                      }}
-                      className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-4 text-xs font-semibold transition cursor-pointer ${
-                        isSelected
-                          ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
-                          : "bg-slate-950 hover:bg-slate-800 border border-slate-700 text-white"
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {PLANS.map((plan) => {
+                  const isCurrent = plan.id === currentPlanId;
+                  return (
+                    <div
+                      key={plan.id}
+                      className={`bg-slate-900 rounded-2xl p-6 border flex flex-col justify-between space-y-6 transition ${
+                        isCurrent
+                          ? "border-emerald-500 ring-1 ring-emerald-500/40"
+                          : "border-slate-800"
                       }`}
                     >
-                      Choose {plan.name}
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2.5 py-0.5 rounded-full">
+                            {plan.tag}
+                          </span>
+                          {isCurrent && (
+                            <span className="text-xs font-mono text-emerald-400">
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-xl font-bold text-white">{plan.name}</h3>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-3xl font-bold text-white font-mono">
+                            {plan.price}
+                          </span>
+                          <span className="text-xs text-slate-400">{plan.cadence}</span>
+                        </div>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          {plan.summary}
+                        </p>
+
+                        <ul className="space-y-2 pt-3 border-t border-slate-800/80">
+                          {plan.features.map((feat) => {
+                            const isLockedLine = feat.startsWith("Locked:");
+                            return (
+                              <li
+                                key={feat}
+                                className={`text-xs flex items-start gap-2 ${
+                                  isLockedLine ? "text-amber-300/90" : "text-slate-200"
+                                }`}
+                              >
+                                {isLockedLine ? (
+                                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                )}
+                                <span>{feat}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectPlan(plan.id, true)}
+                        className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-4 text-xs font-semibold transition cursor-pointer ${
+                          isCurrent
+                            ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                            : "bg-slate-950 hover:bg-slate-800 border border-slate-700 text-white"
+                        }`}
+                      >
+                        {isCurrent ? "Active — Open Workspace" : `Activate ${plan.name}`}
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           </div>
         ) : activeSector === "webhooks" ? (
@@ -1514,8 +1841,12 @@ export default function VektorisDashboard() {
                   <KeyRound className="w-4 h-4 text-amber-400" />
                 </div>
                 <p className="text-xs text-slate-400">
-                  Generate isolated <code className="text-emerald-400">vk_live_...</code>{" "}
-                  keys per team or service so ingestion traffic stays governed.
+                  {activePlan.name} limit:{" "}
+                  <span className="text-amber-300 font-semibold">
+                    {apiKeys.length} /{" "}
+                    {activePlan.maxKeys === 999 ? "Unlimited" : activePlan.maxKeys}
+                  </span>{" "}
+                  keys used.
                 </p>
 
                 <div>
@@ -1670,14 +2001,24 @@ export default function VektorisDashboard() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDataSourceMode("telemetry")}
+                    onClick={() => {
+                      if (!activePlan.canAccessTelemetry) {
+                        setLockedNotice(
+                          `Live Telemetry stream source requires Guardrail Pro or Done-With-You Setup.`
+                        );
+                        return;
+                      }
+                      setDataSourceMode("telemetry");
+                    }}
                     className={`px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer ${
                       dataSourceMode === "telemetry"
                         ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
                         : "bg-slate-950 border-slate-800 text-slate-400"
                     }`}
                   >
-                    Live Telemetry ({logs.length})
+                    {activePlan.canAccessTelemetry
+                      ? `Live Telemetry (${logs.length})`
+                      : "Telemetry (Locked)"}
                   </button>
                 </div>
 
@@ -1707,7 +2048,7 @@ export default function VektorisDashboard() {
                 <p className="text-[11px] text-slate-500 truncate">
                   Active Source:{" "}
                   <span className="text-slate-300 font-medium">
-                    {dataSourceMode === "external_csv"
+                    {dataSourceMode === "external_csv" || !activePlan.canAccessTelemetry
                       ? externalDatasetName
                       : "Live /api/telemetry Stream"}
                   </span>{" "}
@@ -1943,98 +2284,120 @@ export default function VektorisDashboard() {
               </div>
             </section>
 
-            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                    <Calculator className="w-4 h-4 text-emerald-400" />
-                    FinOps 90-Day Burn Simulator
-                  </h2>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Simulate scaling traffic and routing routine prompts to lower-cost tiers.
-                </p>
-
-                <div>
-                  <div className="flex justify-between text-xs text-slate-300 mb-1">
-                    <span>Daily Scale Factor</span>
-                    <span className="font-mono text-sky-400">{dailyVolumeMultiplier}x</span>
+            {activePlan.canUseFinopsSim ? (
+              <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                      <Calculator className="w-4 h-4 text-emerald-400" />
+                      FinOps 90-Day Burn Simulator
+                    </h2>
                   </div>
-                  <input
-                    type="range"
-                    min="1"
-                    max="100"
-                    value={dailyVolumeMultiplier}
-                    onChange={(e) => setDailyVolumeMultiplier(Number(e.target.value))}
-                    className="w-full accent-sky-400 cursor-pointer"
-                  />
+                  <p className="text-xs text-slate-400">
+                    Simulate scaling traffic and routing routine prompts to lower-cost tiers.
+                  </p>
+
+                  <div>
+                    <div className="flex justify-between text-xs text-slate-300 mb-1">
+                      <span>Daily Scale Factor</span>
+                      <span className="font-mono text-sky-400">
+                        {dailyVolumeMultiplier}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={dailyVolumeMultiplier}
+                      onChange={(e) => setDailyVolumeMultiplier(Number(e.target.value))}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs text-slate-300 mb-1">
+                      <span>Smart Tier Routing Share</span>
+                      <span className="font-mono text-emerald-400">
+                        {smartRoutingSharePct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="90"
+                      step="5"
+                      value={smartRoutingSharePct}
+                      onChange={(e) => setSmartRoutingSharePct(Number(e.target.value))}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1">
+                    <p className="text-[11px] text-slate-400">Projected 90-Day Savings</p>
+                    <p className="text-xl font-bold text-emerald-400">
+                      +${finopsSimulation.ninetyDaySavings.toFixed(2)} USD
+                    </p>
+                  </div>
                 </div>
 
-                <div>
-                  <div className="flex justify-between text-xs text-slate-300 mb-1">
-                    <span>Smart Tier Routing Share</span>
-                    <span className="font-mono text-emerald-400">
-                      {smartRoutingSharePct}%
+                <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-white">
+                      Baseline vs. Smart-Routed Burn Projection ($ USD)
+                    </h2>
+                    <span className="text-xs text-slate-400">
+                      30d Optimized: ${finopsSimulation.projectedMonthlyOptimized.toFixed(2)}
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="90"
-                    step="5"
-                    value={smartRoutingSharePct}
-                    onChange={(e) => setSmartRoutingSharePct(Number(e.target.value))}
-                    className="w-full accent-emerald-500 cursor-pointer"
-                  />
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={finopsSimulation.horizons}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="horizon" stroke="#94a3b8" fontSize={12} />
+                        <YAxis stroke="#94a3b8" fontSize={12} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "#0f172a",
+                            borderColor: "#334155",
+                            borderRadius: "12px",
+                          }}
+                        />
+                        <Bar
+                          dataKey="baseline"
+                          name="Unoptimized Baseline ($)"
+                          fill="#f59e0b"
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="optimized"
+                          name="Smart-Routed Spend ($)"
+                          fill="#10b981"
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
-
-                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1">
-                  <p className="text-[11px] text-slate-400">Projected 90-Day Savings</p>
-                  <p className="text-xl font-bold text-emerald-400">
-                    +${finopsSimulation.ninetyDaySavings.toFixed(2)} USD
-                  </p>
-                </div>
-              </div>
-
-              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">
-                    Baseline vs. Smart-Routed Burn Projection ($ USD)
-                  </h2>
-                  <span className="text-xs text-slate-400">
-                    30d Optimized: ${finopsSimulation.projectedMonthlyOptimized.toFixed(2)}
+              </section>
+            ) : (
+              <section className="bg-slate-900/70 border border-amber-500/30 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center gap-3 text-xs text-slate-300">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    <strong>FinOps 90-Day Burn Simulator</strong> is locked on{" "}
+                    {activePlan.name}. Upgrade to Guardrail Pro or Done-With-You Setup to
+                    simulate model routing savings.
                   </span>
                 </div>
-                <div className="h-56 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={finopsSimulation.horizons}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="horizon" stroke="#94a3b8" fontSize={12} />
-                      <YAxis stroke="#94a3b8" fontSize={12} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#0f172a",
-                          borderColor: "#334155",
-                          borderRadius: "12px",
-                        }}
-                      />
-                      <Bar
-                        dataKey="baseline"
-                        name="Unoptimized Baseline ($)"
-                        fill="#f59e0b"
-                        radius={[6, 6, 0, 0]}
-                      />
-                      <Bar
-                        dataKey="optimized"
-                        name="Smart-Routed Spend ($)"
-                        fill="#10b981"
-                        radius={[6, 6, 0, 0]}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </section>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlan("guardrail", false)}
+                  className="shrink-0 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
+                >
+                  Upgrade to Guardrail Pro
+                </button>
+              </section>
+            )}
 
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
               <div className="flex items-center justify-between mb-4">
