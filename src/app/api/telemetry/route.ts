@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getActiveKeyValues } from "@/app/api/keys/route";
 
 export type Provider = "OpenAI" | "Anthropic" | "Google";
 
@@ -22,7 +23,6 @@ const PRICING_PER_1M: Record<string, { input: number; output: number }> = {
   "gemini-2.5-flash": { input: 0.3, output: 2.5 },
 };
 
-const VALID_API_KEY = process.env.VEKTORIS_INGEST_KEY || "vk_live_demo_9912";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
 
@@ -84,10 +84,11 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const authHeader = req.headers.get("x-vektoris-key");
-  if (authHeader !== VALID_API_KEY) {
+  const authHeader = req.headers.get("x-vektoris-key") || "";
+  const activeKeys = getActiveKeyValues();
+  if (!authHeader || !activeKeys.has(authHeader)) {
     return NextResponse.json(
-      { ok: false, error: "Unauthorized: Invalid x-vektoris-key header" },
+      { ok: false, error: "Unauthorized: Invalid or revoked x-vektoris-key header" },
       { status: 401 }
     );
   }
