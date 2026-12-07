@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   BarChart3,
   BellRing,
+  Calculator,
   Check,
   CheckCircle2,
   Code2,
@@ -211,6 +212,10 @@ export default function VektorisDashboard() {
   const [sdkLang, setSdkLang] = useState<SdkLanguage>("typescript");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [budgetCapUsd, setBudgetCapUsd] = useState<number>(0.25);
+
+  // FinOps 90-day burn simulator controls
+  const [dailyVolumeMultiplier, setDailyVolumeMultiplier] = useState<number>(25);
+  const [smartRoutingSharePct, setSmartRoutingSharePct] = useState<number>(45);
 
   // Key Vault form state
   const [newKeyLabel, setNewKeyLabel] = useState<string>("Production Inference Key");
@@ -636,6 +641,48 @@ export default function VektorisDashboard() {
       .sort((a, b) => b.total - a.total);
   }, [activeGroupCol, activeMetricCol, preparedDataset]);
 
+  // FinOps 90-Day Burn & Routing Simulation
+  const finopsSimulation = useMemo(() => {
+    const baseDailySpend =
+      logs.length > 0
+        ? logs.reduce((acc, l) => acc + l.costUsd, 0) * dailyVolumeMultiplier
+        : 12.5;
+    const routingDiscountFactor = 1 - (smartRoutingSharePct / 100) * 0.65;
+    const optimizedDailySpend = baseDailySpend * routingDiscountFactor;
+
+    const horizons = [
+      { horizon: "Day 1", baseline: baseDailySpend, optimized: optimizedDailySpend },
+      {
+        horizon: "Day 30",
+        baseline: baseDailySpend * 30,
+        optimized: optimizedDailySpend * 30,
+      },
+      {
+        horizon: "Day 60",
+        baseline: baseDailySpend * 60,
+        optimized: optimizedDailySpend * 60,
+      },
+      {
+        horizon: "Day 90",
+        baseline: baseDailySpend * 90,
+        optimized: optimizedDailySpend * 90,
+      },
+    ];
+
+    const ninetyDaySavings = baseDailySpend * 90 - optimizedDailySpend * 90;
+
+    return {
+      horizons: horizons.map((h) => ({
+        ...h,
+        baseline: Number(h.baseline.toFixed(2)),
+        optimized: Number(h.optimized.toFixed(2)),
+      })),
+      ninetyDaySavings,
+      projectedMonthlyBaseline: baseDailySpend * 30,
+      projectedMonthlyOptimized: optimizedDailySpend * 30,
+    };
+  }, [logs, dailyVolumeMultiplier, smartRoutingSharePct]);
+
   const executiveInsights = useMemo(() => {
     if (preparedDataset.length === 0) {
       return [
@@ -680,19 +727,11 @@ export default function VektorisDashboard() {
       );
     }
 
-    const goalRecommendation: Record<AnalysisGoal, string> = {
-      cost_optimization: `Decision Action: Audit "${
-        topGroup?.group ?? "top-spend segment"
-      }" workloads and shift routine high-frequency traffic toward lower unit-cost tiers to compress burn.`,
-      sla_bottlenecks: `Decision Action: Investigate tail-latency outliers in "${
-        topGroup?.group ?? "primary segment"
-      }" and enforce timeout/fallback routing above P95 thresholds.`,
-      anomaly_detection: `Decision Action: Quarantine the ${
-        primaryStat?.outlierCount ?? 0
-      } Z-score outlier record(s) for automated security and billing anomaly review.`,
-      executive_discovery: `Decision Action: Scale capacity in high-performing segments while automating weekly CSV/Markdown executive snapshots for leadership review.`,
-    };
-    insights.push(goalRecommendation[analysisGoal]);
+    insights.push(
+      `FinOps 90-Day Projection: Routing ${smartRoutingSharePct}% of routine traffic to efficient tiers saves ~$${finopsSimulation.ninetyDaySavings.toFixed(
+        2
+      )} over 90 days.`
+    );
 
     return insights;
   }, [
@@ -702,7 +741,8 @@ export default function VektorisDashboard() {
     activeMetricCol,
     cleaningReport,
     applyCleaning,
-    analysisGoal,
+    smartRoutingSharePct,
+    finopsSimulation.ninetyDaySavings,
   ]);
 
   const filteredLogs = useMemo(() => {
@@ -1297,7 +1337,7 @@ export default function VektorisDashboard() {
             </section>
           </div>
         ) : activeSector === "analytics" ? (
-          /* 5-STAGE DATA ANALYTICS SECTOR */
+          /* 5-STAGE DATA ANALYTICS SECTOR + FINOPS SIMULATOR */
           <div className="space-y-6">
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
@@ -1627,6 +1667,100 @@ export default function VektorisDashboard() {
                     </li>
                   ))}
                 </ul>
+              </div>
+            </section>
+
+            {/* FINOPS 90-DAY BURN & SMART ROUTING SIMULATOR */}
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                    <Calculator className="w-4 h-4 text-emerald-400" />
+                    FinOps 90-Day Burn Simulator
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Simulate scaling traffic and routing routine prompts to lower-cost tiers.
+                </p>
+
+                <div>
+                  <div className="flex justify-between text-xs text-slate-300 mb-1">
+                    <span>Daily Scale Factor</span>
+                    <span className="font-mono text-sky-400">{dailyVolumeMultiplier}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1"
+                    max="100"
+                    value={dailyVolumeMultiplier}
+                    onChange={(e) => setDailyVolumeMultiplier(Number(e.target.value))}
+                    className="w-full accent-sky-400 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs text-slate-300 mb-1">
+                    <span>Smart Tier Routing Share</span>
+                    <span className="font-mono text-emerald-400">
+                      {smartRoutingSharePct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="90"
+                    step="5"
+                    value={smartRoutingSharePct}
+                    onChange={(e) => setSmartRoutingSharePct(Number(e.target.value))}
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1">
+                  <p className="text-[11px] text-slate-400">Projected 90-Day Savings</p>
+                  <p className="text-xl font-bold text-emerald-400">
+                    +${finopsSimulation.ninetyDaySavings.toFixed(2)} USD
+                  </p>
+                </div>
+              </div>
+
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white">
+                    Baseline vs. Smart-Routed Burn Projection ($ USD)
+                  </h2>
+                  <span className="text-xs text-slate-400">
+                    30d Optimized: ${finopsSimulation.projectedMonthlyOptimized.toFixed(2)}
+                  </span>
+                </div>
+                <div className="h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={finopsSimulation.horizons}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="horizon" stroke="#94a3b8" fontSize={12} />
+                      <YAxis stroke="#94a3b8" fontSize={12} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0f172a",
+                          borderColor: "#334155",
+                          borderRadius: "12px",
+                        }}
+                      />
+                      <Bar
+                        dataKey="baseline"
+                        name="Unoptimized Baseline ($)"
+                        fill="#f59e0b"
+                        radius={[6, 6, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="optimized"
+                        name="Smart-Routed Spend ($)"
+                        fill="#10b981"
+                        radius={[6, 6, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             </section>
 
