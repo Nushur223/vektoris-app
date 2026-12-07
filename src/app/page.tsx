@@ -794,6 +794,23 @@ export default function VektorisDashboard() {
       .sort((a, b) => b.totalCostUsd - a.totalCostUsd);
   }, [filteredLogs]);
 
+  const providerSplit = useMemo(() => {
+    const totalAll = filteredLogs.reduce((acc, item) => acc + item.costUsd, 0);
+    const providers: Provider[] = ["OpenAI", "Anthropic", "Google"];
+
+    return providers.map((prov) => {
+      const rows = filteredLogs.filter((l) => l.provider === prov);
+      const spendUsd = rows.reduce((acc, l) => acc + l.costUsd, 0);
+      const sharePct = totalAll > 0 ? Math.round((spendUsd / totalAll) * 100) : 0;
+      return {
+        provider: prov,
+        calls: rows.length,
+        spendUsd,
+        sharePct,
+      };
+    });
+  }, [filteredLogs]);
+
   const totals = useMemo(() => {
     const totalSpend = filteredLogs.reduce((acc, item) => acc + item.costUsd, 0);
     const totalTokens = filteredLogs.reduce(
@@ -2015,6 +2032,37 @@ export default function VektorisDashboard() {
               </div>
             </section>
 
+            {/* PROVIDER SPEND SPLIT */}
+            <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {providerSplit.map((p) => (
+                <div
+                  key={p.provider}
+                  className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-white">
+                      {p.provider}
+                    </span>
+                    <span className="text-xs font-mono text-emerald-400">
+                      {p.sharePct}% share
+                    </span>
+                  </div>
+                  <p className="text-xl font-bold text-white font-mono">
+                    ${p.spendUsd.toFixed(5)}
+                  </p>
+                  <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 transition-all"
+                      style={{ width: `${p.sharePct}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {p.calls} logged request{p.calls === 1 ? "" : "s"}
+                  </p>
+                </div>
+              ))}
+            </section>
+
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
                 <div>
@@ -2140,7 +2188,6 @@ export default function VektorisDashboard() {
               </form>
             </section>
 
-            {/* MODEL EFFICIENCY LEADERBOARD */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold text-white">
