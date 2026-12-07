@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getActiveKeyValues } from "@/app/api/keys/route";
+import { getActiveKeyValues } from "@/lib/keyStore";
 
 export type Provider = "OpenAI" | "Anthropic" | "Google";
 
