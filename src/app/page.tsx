@@ -8,6 +8,7 @@ import {
   BellRing,
   Check,
   CheckCircle2,
+  Code2,
   Copy,
   Database,
   DollarSign,
@@ -41,9 +42,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { getPythonSdk, getTypeScriptSdk } from "@/lib/sdkTemplates";
 
 type Provider = "OpenAI" | "Anthropic" | "Google";
 type ActiveSector = "telemetry" | "analytics" | "vault" | "webhooks";
+type SdkLanguage = "typescript" | "python" | "curl";
 type AnalysisGoal =
   | "cost_optimization"
   | "sla_bottlenecks"
@@ -205,6 +208,7 @@ export default function VektorisDashboard() {
   const [webhookRules, setWebhookRules] = useState<WebhookRule[]>([]);
   const [webhookEvents, setWebhookEvents] = useState<WebhookEventLog[]>([]);
   const [activeSector, setActiveSector] = useState<ActiveSector>("analytics");
+  const [sdkLang, setSdkLang] = useState<SdkLanguage>("typescript");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [budgetCapUsd, setBudgetCapUsd] = useState<number>(0.25);
 
@@ -759,10 +763,32 @@ export default function VektorisDashboard() {
   -H "x-vektoris-key: ${activeIngestKey}" \\
   -d '{"provider":"OpenAI","model":"gpt-4o","inputTokens":1500,"outputTokens":600,"latencyMs":540}'`;
 
+  const activeSdkCode = useMemo(() => {
+    if (sdkLang === "typescript") return getTypeScriptSdk(origin, activeIngestKey);
+    if (sdkLang === "python") return getPythonSdk(origin, activeIngestKey);
+    return curlSnippet;
+  }, [sdkLang, origin, activeIngestKey, curlSnippet]);
+
   async function handleCopySnippet() {
-    await navigator.clipboard.writeText(curlSnippet);
+    await navigator.clipboard.writeText(activeSdkCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  }
+
+  function handleDownloadSdkFile() {
+    const filename =
+      sdkLang === "typescript"
+        ? "vektoris.ts"
+        : sdkLang === "python"
+        ? "vektoris.py"
+        : "vektoris-ingest.sh";
+    const blob = new Blob([activeSdkCode], { type: "text/plain;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1644,4 +1670,291 @@ export default function VektorisDashboard() {
             </section>
           </div>
         ) : (
-          /* LIVE AI TELEMETRY
+          /* LIVE AI TELEMETRY SECTOR */
+          <div className="space-y-6">
+            <section className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                  <Filter className="w-3.5 h-3.5 text-sky-400" />
+                  Provider Slice:
+                </div>
+                {(["ALL", "OpenAI", "Anthropic", "Google"] as const).map((prov) => (
+                  <button
+                    key={prov}
+                    type="button"
+                    onClick={() => setProviderFilter(prov)}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                      providerFilter === prov
+                        ? "bg-slate-800 border-emerald-500/60 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {prov}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <ShieldAlert
+                    className={`w-4 h-4 ${
+                      globalSpend >= budgetCapUsd ? "text-rose-400" : "text-emerald-400"
+                    }`}
+                  />
+                  <span>Org Spend Cap ($):</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.01"
+                    value={budgetCapUsd}
+                    onChange={(e) =>
+                      setBudgetCapUsd(Math.max(0.01, Number(e.target.value)))
+                    }
+                    className="w-20 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-white"
+                  />
+                </div>
+                <div className="w-36 h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      budgetUsagePct >= 90
+                        ? "bg-rose-500"
+                        : budgetUsagePct >= 70
+                        ? "bg-amber-400"
+                        : "bg-emerald-500"
+                    }`}
+                    style={{ width: `${budgetUsagePct}%` }}
+                  />
+                </div>
+                <span className="text-xs font-mono text-slate-300">
+                  {budgetUsagePct}% used
+                </span>
+              </div>
+            </section>
+
+            {globalSpend >= budgetCapUsd && (
+              <div className="flex items-center gap-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 px-4 py-3 text-xs text-rose-200">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>
+                  <strong>Budget Guardrail Alert:</strong> Cumulative spend ($
+                  {globalSpend.toFixed(4)}) has reached your organization threshold ($
+                  {budgetCapUsd.toFixed(2)}).
+                </span>
+              </div>
+            )}
+
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Tracked LLM Spend</span>
+                  <DollarSign className="w-4 h-4 text-emerald-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  ${totals.totalSpend.toFixed(4)}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Across {filteredLogs.length} filtered requests
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Total Tokens Processed</span>
+                  <Layers className="w-4 h-4 text-sky-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.totalTokens.toLocaleString()}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  ${totals.costPer1kTokens.toFixed(5)} / 1K tokens
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Mean / P50 Latency</span>
+                  <Zap className="w-4 h-4 text-amber-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.avgLatency} ms
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Median (P50): {totals.p50Latency} ms
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Tail Latency (P95 SLA)</span>
+                  <Gauge className="w-4 h-4 text-purple-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.p95Latency} ms
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  95th percentile SLA benchmark
+                </p>
+              </div>
+            </section>
+
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-emerald-400" />
+                    Cumulative Cost Curve (USD)
+                  </h2>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="time" stroke="#94a3b8" fontSize={12} />
+                      <YAxis stroke="#94a3b8" fontSize={12} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0f172a",
+                          borderColor: "#334155",
+                          borderRadius: "12px",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="spend"
+                        stroke="#10b981"
+                        fill="#10b981"
+                        fillOpacity={0.2}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleLogCall}
+                className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
+              >
+                <h2 className="text-lg font-semibold text-white">Send Live Telemetry</h2>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Model</label>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="gpt-4o">gpt-4o (OpenAI)</option>
+                    <option value="claude-3-5-sonnet">
+                      claude-3-5-sonnet (Anthropic)
+                    </option>
+                    <option value="gemini-2.5-flash">
+                      gemini-2.5-flash (Google)
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Input Tokens
+                  </label>
+                  <input
+                    type="number"
+                    value={inputTokens}
+                    onChange={(e) => setInputTokens(Number(e.target.value))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Output Tokens
+                  </label>
+                  <input
+                    type="number"
+                    value={outputTokens}
+                    onChange={(e) => setOutputTokens(Number(e.target.value))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSending}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {isSending ? "Sending..." : "Ingest API Call"}
+                </button>
+              </form>
+            </section>
+
+            {/* MULTI-LANGUAGE ENTERPRISE SDK HUB */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <Code2 className="w-4 h-4 text-emerald-400" />
+                    Drop-In Enterprise SDK Hub
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Wrap any OpenAI, Anthropic, or Gemini production call in 3 lines using
+                    your active key (<code className="text-emerald-300">{activeIngestKey}</code>).
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5">
+                    {(["typescript", "python", "curl"] as const).map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setSdkLang(lang)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium uppercase transition cursor-pointer ${
+                          sdkLang === lang
+                            ? "bg-emerald-500 text-slate-950 font-semibold"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopySnippet}
+                    className="inline-flex items-center gap-1.5 text-xs bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy SDK
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadSdkFile}
+                    className="inline-flex items-center gap-1.5 text-xs bg-slate-950 hover:bg-slate-800 border border-slate-700 text-sky-300 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download File
+                  </button>
+                </div>
+              </div>
+
+              <pre className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-emerald-300 overflow-x-auto leading-relaxed">
+                {activeSdkCode}
+              </pre>
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
