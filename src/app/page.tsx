@@ -826,6 +826,10 @@ export default function VektorisDashboard() {
     const p95Latency = computePercentile(latencies, 95);
     const costPer1kTokens =
       totalTokens > 0 ? (totalSpend / totalTokens) * 1000 : 0;
+    const avgCostPerCall =
+      filteredLogs.length > 0 ? totalSpend / filteredLogs.length : 0;
+    const avgTokensPerCall =
+      filteredLogs.length > 0 ? Math.round(totalTokens / filteredLogs.length) : 0;
 
     return {
       totalSpend,
@@ -834,6 +838,8 @@ export default function VektorisDashboard() {
       p50Latency,
       p95Latency,
       costPer1kTokens,
+      avgCostPerCall,
+      avgTokensPerCall,
     };
   }, [filteredLogs]);
 
@@ -1988,7 +1994,7 @@ export default function VektorisDashboard() {
                   ${totals.totalSpend.toFixed(4)}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  Across {filteredLogs.length} filtered requests
+                  Avg ${totals.avgCostPerCall.toFixed(5)} / request
                 </p>
               </div>
 
@@ -2001,7 +2007,7 @@ export default function VektorisDashboard() {
                   {totals.totalTokens.toLocaleString()}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  ${totals.costPer1kTokens.toFixed(5)} / 1K tokens
+                  Avg {totals.avgTokensPerCall.toLocaleString()} tokens / call
                 </p>
               </div>
 
@@ -2027,12 +2033,11 @@ export default function VektorisDashboard() {
                   {totals.p95Latency} ms
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  95th percentile SLA benchmark
+                  ${totals.costPer1kTokens.toFixed(5)} / 1K tokens
                 </p>
               </div>
             </section>
 
-            {/* PROVIDER SPEND SPLIT */}
             <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {providerSplit.map((p) => (
                 <div
