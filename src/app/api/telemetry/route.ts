@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getActiveKeyValues } from "@/lib/keyStore";
+import { evaluateAndDispatchWebhooks } from "@/lib/webhookStore";
 
 export type Provider = "OpenAI" | "Anthropic" | "Google";
 
@@ -134,6 +135,17 @@ export async function POST(req: Request) {
     costUsd,
   };
 
+  fallbackLogs.push(entry);
+  const cumulativeSpendUsd = fallbackLogs.reduce((acc, item) => acc + item.costUsd, 0);
+
+  await evaluateAndDispatchWebhooks({
+    provider,
+    model,
+    latencyMs,
+    costUsd,
+    cumulativeSpendUsd,
+  });
+
   if (SUPABASE_URL && SUPABASE_SECRET_KEY) {
     try {
       const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/telemetry_logs`, {
@@ -162,6 +174,5 @@ export async function POST(req: Request) {
     }
   }
 
-  fallbackLogs.push(entry);
   return NextResponse.json({ ok: true, entry, storage: "local-fallback" }, { status: 201 });
 }
