@@ -753,6 +753,47 @@ export default function VektorisDashboard() {
     });
   }, [logs, providerFilter, telemetrySearch]);
 
+  const modelLeaderboard = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        model: string;
+        provider: Provider;
+        calls: number;
+        totalTokens: number;
+        totalCostUsd: number;
+        totalLatencyMs: number;
+      }
+    >();
+
+    for (const item of filteredLogs) {
+      const cur = map.get(item.model) ?? {
+        model: item.model,
+        provider: item.provider,
+        calls: 0,
+        totalTokens: 0,
+        totalCostUsd: 0,
+        totalLatencyMs: 0,
+      };
+      cur.calls += 1;
+      cur.totalTokens += item.inputTokens + item.outputTokens;
+      cur.totalCostUsd += item.costUsd;
+      cur.totalLatencyMs += item.latencyMs;
+      map.set(item.model, cur);
+    }
+
+    return Array.from(map.values())
+      .map((entry) => ({
+        ...entry,
+        avgLatencyMs: Math.round(entry.totalLatencyMs / Math.max(1, entry.calls)),
+        costPer1k:
+          entry.totalTokens > 0
+            ? (entry.totalCostUsd / entry.totalTokens) * 1000
+            : 0,
+      }))
+      .sort((a, b) => b.totalCostUsd - a.totalCostUsd);
+  }, [filteredLogs]);
+
   const totals = useMemo(() => {
     const totalSpend = filteredLogs.reduce((acc, item) => acc + item.costUsd, 0);
     const totalTokens = filteredLogs.reduce(
@@ -2097,6 +2138,56 @@ export default function VektorisDashboard() {
                   {isSending ? "Sending..." : "Ingest API Call"}
                 </button>
               </form>
+            </section>
+
+            {/* MODEL EFFICIENCY LEADERBOARD */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white">
+                  Model Cost &amp; Speed Leaderboard ({modelLeaderboard.length})
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Ranked by cumulative spend
+                </span>
+              </div>
+              {modelLeaderboard.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No model metrics available yet.
+                </p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      <th className="py-2 pr-4">Model</th>
+                      <th className="py-2 pr-4">Provider</th>
+                      <th className="py-2 pr-4">Calls</th>
+                      <th className="py-2 pr-4">Avg Latency</th>
+                      <th className="py-2 pr-4">Cost / 1K Tokens</th>
+                      <th className="py-2">Total Spend</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {modelLeaderboard.map((row) => (
+                      <tr key={row.model}>
+                        <td className="py-2.5 pr-4 font-semibold text-white">
+                          {row.model}
+                        </td>
+                        <td className="py-2.5 pr-4 text-sky-300">{row.provider}</td>
+                        <td className="py-2.5 pr-4 text-slate-300">{row.calls}</td>
+                        <td className="py-2.5 pr-4 font-mono text-amber-300">
+                          {row.avgLatencyMs} ms
+                        </td>
+                        <td className="py-2.5 pr-4 font-mono text-purple-300">
+                          ${row.costPer1k.toFixed(5)}
+                        </td>
+                        <td className="py-2.5 font-mono text-emerald-400">
+                          ${row.totalCostUsd.toFixed(5)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </section>
 
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
