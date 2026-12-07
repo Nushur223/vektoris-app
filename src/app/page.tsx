@@ -41,7 +41,7 @@ import {
 } from "recharts";
 
 type Provider = "OpenAI" | "Anthropic" | "Google";
-type ActiveSector = "telemetry" | "analytics";
+type ActiveSector = "telemetry" | "analytics" | "vault";
 type AnalysisGoal =
   | "cost_optimization"
   | "sla_bottlenecks"
@@ -58,6 +58,15 @@ interface ApiLog {
   outputTokens: number;
   latencyMs: number;
   costUsd: number;
+}
+
+interface OrgApiKey {
+  id: string;
+  label: string;
+  department: string;
+  key: string;
+  createdAt: string;
+  active: boolean;
 }
 
 type RawRecord = Record<string, string | number | null>;
@@ -91,12 +100,6 @@ const MODEL_META: Record<string, { provider: Provider; baseLatency: number }> = 
   "gpt-4o": { provider: "OpenAI", baseLatency: 640 },
   "claude-3-5-sonnet": { provider: "Anthropic", baseLatency: 780 },
   "gemini-2.5-flash": { provider: "Google", baseLatency: 310 },
-};
-
-const PROVIDER_COLORS: Record<Provider, string> = {
-  OpenAI: "#10b981",
-  Anthropic: "#f59e0b",
-  Google: "#38bdf8",
 };
 
 const GOAL_META: Record<
@@ -178,9 +181,16 @@ function parseCsvText(rawText: string): RawRecord[] {
 
 export default function VektorisDashboard() {
   const [logs, setLogs] = useState<ApiLog[]>([]);
+  const [apiKeys, setApiKeys] = useState<OrgApiKey[]>([]);
   const [activeSector, setActiveSector] = useState<ActiveSector>("analytics");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [budgetCapUsd, setBudgetCapUsd] = useState<number>(0.25);
+
+  // Key Vault form state
+  const [newKeyLabel, setNewKeyLabel] = useState<string>("Production Inference Key");
+  const [newKeyDept, setNewKeyDept] = useState<string>("Engineering");
+  const [activeIngestKey, setActiveIngestKey] = useState<string>(DEMO_KEY);
+  const [isCreatingKey, setIsCreatingKey] = useState<boolean>(false);
 
   // Telemetry state
   const [selectedModel, setSelectedModel] = useState<string>("gpt-4o");
@@ -222,11 +232,68 @@ export default function VektorisDashboard() {
     }
   }, []);
 
+  const loadKeys = useCallback(async () => {
+    try {
+      const res = await fetch("/api/keys", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.keys)) {
+        setApiKeys(data.keys);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
   useEffect(() => {
     loadLogs();
-    const interval = setInterval(loadLogs, 3000);
+    loadKeys();
+    const interval = setInterval(() => {
+      loadLogs();
+      loadKeys();
+    }, 3000);
     return () => clearInterval(interval);
-  }, [loadLogs]);
+  }, [loadLogs, loadKeys]);
+
+  async function handleCreateKey(e: React.FormEvent) {
+    e.preventDefault();
+    setIsCreatingKey(true);
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: newKeyLabel,
+          department: newKeyDept,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.keys)) {
+          setApiKeys(data.keys);
+        }
+        if (data.apiKey?.key) {
+          setActiveIngestKey(data.apiKey.key);
+        }
+      }
+    } finally {
+      setIsCreatingKey(false);
+    }
+  }
+
+  async function handleToggleKey(id: string, nextActive: boolean) {
+    const res = await fetch("/api/keys", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, active: nextActive }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.keys)) {
+        setApiKeys(data.keys);
+      }
+    }
+  }
 
   // Stage 2: Collect raw records from chosen source
   const rawDataset: RawRecord[] = useMemo(() => {
@@ -245,7 +312,7 @@ export default function VektorisDashboard() {
     }));
   }, [dataSourceMode, externalRecords, logs]);
 
-  // Stage 3: Clean & Prepare Engine (deduplication, missing value imputation, schema normalization)
+  // Stage 3: Clean & Prepare Engine
   const { preparedDataset, cleaningReport } = useMemo<{
     preparedDataset: RawRecord[];
     cleaningReport: CleaningReport;
@@ -271,7 +338,6 @@ export default function VektorisDashboard() {
     let missingCells = 0;
     let invalidCells = 0;
 
-    // Calculate column medians for numeric imputation
     const colMedians: Record<string, number> = {};
     for (const key of keys) {
       const nums = rawDataset
@@ -349,7 +415,6 @@ export default function VektorisDashboard() {
     };
   }, [rawDataset, applyCleaning]);
 
-  // Detect numeric and categorical columns automatically
   const { numericColumns, categoricalColumns } = useMemo(() => {
     if (preparedDataset.length === 0) {
       return { numericColumns: [] as string[], categoricalColumns: [] as string[] };
@@ -399,7 +464,6 @@ export default function VektorisDashboard() {
     );
   }, [selectedGroupCol, categoricalColumns]);
 
-  // Stage 4: Statistical Modeling & Anomaly Engine
   const columnModels: ColumnStats[] = useMemo(() => {
     return numericColumns.map((col) => {
       const vals = preparedDataset
@@ -433,7 +497,6 @@ export default function VektorisDashboard() {
           ? vals.filter((v) => Math.abs((v - mean) / stdDev) > 1.8).length
           : 0;
 
-      // Simple linear regression slope across record index
       const xMean = (count - 1) / 2;
       let num = 0;
       let den = 0;
@@ -457,7 +520,6 @@ export default function VektorisDashboard() {
     });
   }, [numericColumns, preparedDataset]);
 
-  // Grouped aggregation for Stage 5 visualization
   const groupedChartData = useMemo(() => {
     if (!activeGroupCol || !activeMetricCol || preparedDataset.length === 0) {
       return [];
@@ -465,7 +527,8 @@ export default function VektorisDashboard() {
     const agg = new Map<string, { group: string; total: number; count: number }>();
     for (const row of preparedDataset) {
       const g = String(row[activeGroupCol] ?? "Unknown");
-      const val = typeof row[activeMetricCol] === "number" ? (row[activeMetricCol] as number) : 0;
+      const val =
+        typeof row[activeMetricCol] === "number" ? (row[activeMetricCol] as number) : 0;
       const cur = agg.get(g) ?? { group: g, total: 0, count: 0 };
       cur.total += val;
       cur.count += 1;
@@ -481,7 +544,6 @@ export default function VektorisDashboard() {
       .sort((a, b) => b.total - a.total);
   }, [activeGroupCol, activeMetricCol, preparedDataset]);
 
-  // Stage 5: Automated Executive Decision Insights
   const executiveInsights = useMemo(() => {
     if (preparedDataset.length === 0) {
       return [
@@ -551,7 +613,6 @@ export default function VektorisDashboard() {
     analysisGoal,
   ]);
 
-  // Telemetry KPIs
   const filteredLogs = useMemo(() => {
     if (providerFilter === "ALL") return logs;
     return logs.filter((item) => item.provider === providerFilter);
@@ -607,7 +668,7 @@ export default function VektorisDashboard() {
 
   const curlSnippet = `curl -X POST "${origin}/api/telemetry" \\
   -H "Content-Type: application/json" \\
-  -H "x-vektoris-key: ${DEMO_KEY}" \\
+  -H "x-vektoris-key: ${activeIngestKey}" \\
   -d '{"provider":"OpenAI","model":"gpt-4o","inputTokens":1500,"outputTokens":600,"latencyMs":540}'`;
 
   async function handleCopySnippet() {
@@ -702,7 +763,7 @@ export default function VektorisDashboard() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-vektoris-key": DEMO_KEY,
+          "x-vektoris-key": activeIngestKey,
         },
         body: JSON.stringify({
           provider: meta.provider,
@@ -726,14 +787,14 @@ export default function VektorisDashboard() {
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium mb-2">
               <Sparkles className="w-3.5 h-3.5" />
-              VEKTORIS ENTERPRISE • TELEMETRY &amp; 5-STAGE DATA ANALYTICS ENGINE
+              VEKTORIS ENTERPRISE • TELEMETRY, ANALYTICS &amp; MULTI-TENANT VAULT
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
               Enterprise Intelligence &amp; Decision Command Center
             </h1>
             <p className="text-slate-400 text-sm mt-1">
-              End-to-end data ingestion, automated hygiene, statistical modeling, and
-              executive decision intelligence.
+              5-stage data analytics, multi-provider LLM cost observability, and
+              departmental API key governance.
             </p>
           </div>
 
@@ -749,7 +810,7 @@ export default function VektorisDashboard() {
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
-                Data Analytics Pipeline
+                Data Analytics
               </button>
               <button
                 type="button"
@@ -761,7 +822,19 @@ export default function VektorisDashboard() {
                 }`}
               >
                 <Activity className="w-3.5 h-3.5" />
-                Live AI Telemetry
+                Live Telemetry
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSector("vault")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeSector === "vault"
+                    ? "bg-amber-400 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Key Vault ({apiKeys.length})
               </button>
             </div>
 
@@ -771,12 +844,15 @@ export default function VektorisDashboard() {
               className="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-sky-400" />
-              Export Executive Report
+              Export Report
             </button>
 
             <button
               type="button"
-              onClick={loadLogs}
+              onClick={() => {
+                loadLogs();
+                loadKeys();
+              }}
               className="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
@@ -785,12 +861,121 @@ export default function VektorisDashboard() {
           </div>
         </header>
 
-        {activeSector === "analytics" ? (
+        {activeSector === "vault" ? (
+          /* MULTI-TENANT API KEY VAULT SECTOR */
+          <div className="space-y-6">
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <form
+                onSubmit={handleCreateKey}
+                className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-white">
+                    Issue Departmental Key
+                  </h2>
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                </div>
+                <p className="text-xs text-slate-400">
+                  Generate isolated <code className="text-emerald-400">vk_live_...</code>{" "}
+                  keys per team or service so ingestion traffic stays governed.
+                </p>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Key Label</label>
+                  <input
+                    type="text"
+                    required
+                    value={newKeyLabel}
+                    onChange={(e) => setNewKeyLabel(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Department / Tenant
+                  </label>
+                  <select
+                    value={newKeyDept}
+                    onChange={(e) => setNewKeyDept(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="Engineering">Engineering</option>
+                    <option value="Data Science">Data Science</option>
+                    <option value="Customer Support">Customer Support</option>
+                    <option value="Product AI">Product AI</option>
+                    <option value="Finance & Risk">Finance &amp; Risk</option>
+                  </select>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isCreatingKey}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {isCreatingKey ? "Minting..." : "Mint New API Key"}
+                </button>
+              </form>
+
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
+                <h2 className="text-lg font-semibold text-white mb-4">
+                  Organization API Key Registry
+                </h2>
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      <th className="py-2 pr-3">Label</th>
+                      <th className="py-2 pr-3">Department</th>
+                      <th className="py-2 pr-3">Key Token</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {apiKeys.map((k) => (
+                      <tr key={k.id}>
+                        <td className="py-3 pr-3 font-semibold text-white">{k.label}</td>
+                        <td className="py-3 pr-3 text-sky-300">{k.department}</td>
+                        <td className="py-3 pr-3 font-mono text-emerald-300">{k.key}</td>
+                        <td className="py-3 pr-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-medium ${
+                              k.active
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-rose-500/15 text-rose-300"
+                            }`}
+                          >
+                            {k.active ? "Active" : "Revoked"}
+                          </span>
+                        </td>
+                        <td className="py-3 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveIngestKey(k.key)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                          >
+                            Use Key
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleKey(k.id, !k.active)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 cursor-pointer"
+                          >
+                            {k.active ? "Revoke" : "Activate"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        ) : activeSector === "analytics" ? (
           /* 5-STAGE DATA ANALYTICS SECTOR */
           <div className="space-y-6">
-            {/* STAGES 1, 2, 3 WORKFLOW CONTROL DECK */}
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* STAGE 1: DEFINE GOALS */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
@@ -824,7 +1009,6 @@ export default function VektorisDashboard() {
                 </p>
               </div>
 
-              {/* STAGE 2: COLLECT DATA */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
@@ -894,7 +1078,6 @@ export default function VektorisDashboard() {
                 </p>
               </div>
 
-              {/* STAGE 3: CLEAN & PREPARE */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
@@ -947,7 +1130,6 @@ export default function VektorisDashboard() {
               </div>
             </section>
 
-            {/* STAGE 4: ANALYZE & MODEL */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
@@ -1024,7 +1206,6 @@ export default function VektorisDashboard() {
               )}
             </section>
 
-            {/* STAGE 5: INTERPRET & SHARE */}
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1081,7 +1262,11 @@ export default function VektorisDashboard() {
                             borderRadius: "12px",
                           }}
                         />
-                        <Bar dataKey="total" name={`Total ${activeMetricCol}`} radius={[8, 8, 0, 0]}>
+                        <Bar
+                          dataKey="total"
+                          name={`Total ${activeMetricCol}`}
+                          radius={[8, 8, 0, 0]}
+                        >
                           {groupedChartData.map((_, idx) => (
                             <Cell
                               key={idx}
@@ -1121,7 +1306,6 @@ export default function VektorisDashboard() {
               </div>
             </section>
 
-            {/* PREPARED DATA PREVIEW TABLE */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-base font-semibold text-white flex items-center gap-2">
