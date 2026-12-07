@@ -6,19 +6,25 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   DollarSign,
   Download,
+  FileSpreadsheet,
   Filter,
   Gauge,
   KeyRound,
   Layers,
+  Lightbulb,
   Plus,
   RefreshCw,
   ShieldAlert,
   Sparkles,
+  Target,
   TrendingUp,
+  Upload,
+  Wand2,
   Zap,
 } from "lucide-react";
 import {
@@ -36,6 +42,12 @@ import {
 
 type Provider = "OpenAI" | "Anthropic" | "Google";
 type ActiveSector = "telemetry" | "analytics";
+type AnalysisGoal =
+  | "cost_optimization"
+  | "sla_bottlenecks"
+  | "anomaly_detection"
+  | "executive_discovery";
+type DataSourceMode = "telemetry" | "external_csv";
 
 interface ApiLog {
   id: string;
@@ -46,6 +58,31 @@ interface ApiLog {
   outputTokens: number;
   latencyMs: number;
   costUsd: number;
+}
+
+type RawRecord = Record<string, string | number | null>;
+
+interface CleaningReport {
+  originalCount: number;
+  cleanedCount: number;
+  duplicatesRemoved: number;
+  missingFilled: number;
+  invalidFixed: number;
+  qualityScoreBefore: number;
+  qualityScoreAfter: number;
+  isCleaned: boolean;
+}
+
+interface ColumnStats {
+  column: string;
+  count: number;
+  mean: number;
+  median: number;
+  stdDev: number;
+  min: number;
+  max: number;
+  outlierCount: number;
+  trendSlope: number;
 }
 
 const DEMO_KEY = "vk_live_demo_9912";
@@ -62,6 +99,48 @@ const PROVIDER_COLORS: Record<Provider, string> = {
   Google: "#38bdf8",
 };
 
+const GOAL_META: Record<
+  AnalysisGoal,
+  { title: string; question: string; focusMetric: string }
+> = {
+  cost_optimization: {
+    title: "Cost & Unit Economics Optimization",
+    question:
+      "Where are we overpaying per transaction/token and which segments maximize ROI?",
+    focusMetric: "Spend Efficiency & Marginal Cost",
+  },
+  sla_bottlenecks: {
+    title: "SLA & Latency Bottleneck Diagnosis",
+    question:
+      "Which endpoints, models, or operations breach P95 latency targets under load?",
+    focusMetric: "P95 Tail Latency & Throughput",
+  },
+  anomaly_detection: {
+    title: "Statistical Anomaly & Outlier Detection",
+    question:
+      "Which records deviate >2 standard deviations (Z-score) from normal operating baselines?",
+    focusMetric: "Z-Score Outliers & Variance",
+  },
+  executive_discovery: {
+    title: "General Executive Discovery & Forecasting",
+    question:
+      "What are the primary growth trajectories, correlations, and actionable takeaways?",
+    focusMetric: "Trend Slope & Category Share",
+  },
+};
+
+const SAMPLE_DIRTY_CSV = `department,region,requests,latency_ms,spend_usd,satisfaction_score
+Engineering,North America,1420,410,18.40,94
+Engineering,North America,1420,410,18.40,94
+Customer Support,Europe,3890,290,12.15,91
+Data Science,Asia Pacific,980,820,44.90,88
+Marketing,North America,610,,7.30,85
+Sales Ops,Europe,2150,340,15.80,
+Finance,North America,430,1950,39.20,76
+Data Science,Asia Pacific,980,820,44.90,88
+Product AI,Europe,3100,315,21.05,95
+Security,Middle East,520,610,14.60,89`;
+
 function computePercentile(values: number[], percentile: number): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -72,18 +151,57 @@ function computePercentile(values: number[], percentile: number): number {
   return sorted[index];
 }
 
+function parseCsvText(rawText: string): RawRecord[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const headers = lines[0].split(",").map((h) => h.trim());
+  return lines.slice(1).map((line) => {
+    const cells = line.split(",");
+    const row: RawRecord = {};
+    headers.forEach((header, idx) => {
+      const val = (cells[idx] ?? "").trim();
+      if (val === "" || val.toLowerCase() === "null" || val.toLowerCase() === "na") {
+        row[header] = null;
+      } else if (!Number.isNaN(Number(val))) {
+        row[header] = Number(val);
+      } else {
+        row[header] = val;
+      }
+    });
+    return row;
+  });
+}
+
 export default function VektorisDashboard() {
   const [logs, setLogs] = useState<ApiLog[]>([]);
-  const [activeSector, setActiveSector] = useState<ActiveSector>("telemetry");
+  const [activeSector, setActiveSector] = useState<ActiveSector>("analytics");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [budgetCapUsd, setBudgetCapUsd] = useState<number>(0.25);
 
+  // Telemetry state
   const [selectedModel, setSelectedModel] = useState<string>("gpt-4o");
   const [inputTokens, setInputTokens] = useState<number>(2000);
   const [outputTokens, setOutputTokens] = useState<number>(800);
   const [isSending, setIsSending] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [origin, setOrigin] = useState<string>("http://localhost:3000");
+
+  // 5-Stage Data Analysis Pipeline State
+  const [analysisGoal, setAnalysisGoal] = useState<AnalysisGoal>("cost_optimization");
+  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("telemetry");
+  const [externalRecords, setExternalRecords] = useState<RawRecord[]>(() =>
+    parseCsvText(SAMPLE_DIRTY_CSV)
+  );
+  const [externalDatasetName, setExternalDatasetName] = useState<string>(
+    "enterprise_ai_ops_q4.csv"
+  );
+  const [applyCleaning, setApplyCleaning] = useState<boolean>(true);
+  const [selectedMetricCol, setSelectedMetricCol] = useState<string>("");
+  const [selectedGroupCol, setSelectedGroupCol] = useState<string>("");
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -110,6 +228,330 @@ export default function VektorisDashboard() {
     return () => clearInterval(interval);
   }, [loadLogs]);
 
+  // Stage 2: Collect raw records from chosen source
+  const rawDataset: RawRecord[] = useMemo(() => {
+    if (dataSourceMode === "external_csv") {
+      return externalRecords;
+    }
+    return logs.map((l) => ({
+      time: l.time,
+      provider: l.provider,
+      model: l.model,
+      input_tokens: l.inputTokens,
+      output_tokens: l.outputTokens,
+      total_tokens: l.inputTokens + l.outputTokens,
+      latency_ms: l.latencyMs,
+      cost_usd: Number(l.costUsd.toFixed(6)),
+    }));
+  }, [dataSourceMode, externalRecords, logs]);
+
+  // Stage 3: Clean & Prepare Engine (deduplication, missing value imputation, schema normalization)
+  const { preparedDataset, cleaningReport } = useMemo<{
+    preparedDataset: RawRecord[];
+    cleaningReport: CleaningReport;
+  }>(() => {
+    const originalCount = rawDataset.length;
+    if (originalCount === 0) {
+      return {
+        preparedDataset: [],
+        cleaningReport: {
+          originalCount: 0,
+          cleanedCount: 0,
+          duplicatesRemoved: 0,
+          missingFilled: 0,
+          invalidFixed: 0,
+          qualityScoreBefore: 100,
+          qualityScoreAfter: 100,
+          isCleaned: applyCleaning,
+        },
+      };
+    }
+
+    const keys = Object.keys(rawDataset[0]);
+    let missingCells = 0;
+    let invalidCells = 0;
+
+    // Calculate column medians for numeric imputation
+    const colMedians: Record<string, number> = {};
+    for (const key of keys) {
+      const nums = rawDataset
+        .map((r) => r[key])
+        .filter((v): v is number => typeof v === "number" && !Number.isNaN(v));
+      if (nums.length > 0) {
+        colMedians[key] = computePercentile(nums, 50);
+      }
+    }
+
+    const seenSignatures = new Set<string>();
+    let duplicatesRemoved = 0;
+    let missingFilled = 0;
+    let invalidFixed = 0;
+    const cleanedRows: RawRecord[] = [];
+
+    for (const row of rawDataset) {
+      for (const key of keys) {
+        const val = row[key];
+        if (val === null || val === undefined || val === "") {
+          missingCells += 1;
+        } else if (typeof val === "number" && (Number.isNaN(val) || val < 0)) {
+          invalidCells += 1;
+        }
+      }
+
+      const sig = JSON.stringify(row);
+      if (seenSignatures.has(sig)) {
+        duplicatesRemoved += 1;
+        if (applyCleaning) continue;
+      }
+      seenSignatures.add(sig);
+
+      const nextRow: RawRecord = { ...row };
+      if (applyCleaning) {
+        for (const key of keys) {
+          const val = nextRow[key];
+          if (val === null || val === undefined || val === "") {
+            if (key in colMedians) {
+              nextRow[key] = Number(colMedians[key].toFixed(4));
+            } else {
+              nextRow[key] = "Unknown";
+            }
+            missingFilled += 1;
+          } else if (typeof val === "number" && (Number.isNaN(val) || val < 0)) {
+            nextRow[key] = colMedians[key] ?? 0;
+            invalidFixed += 1;
+          }
+        }
+      }
+      cleanedRows.push(nextRow);
+    }
+
+    const totalCells = originalCount * Math.max(1, keys.length);
+    const defectWeight =
+      missingCells + invalidCells + duplicatesRemoved * keys.length;
+    const qualityScoreBefore = Math.max(
+      10,
+      Math.min(100, Math.round(100 - (defectWeight / totalCells) * 100))
+    );
+    const qualityScoreAfter = applyCleaning ? 100 : qualityScoreBefore;
+
+    return {
+      preparedDataset: cleanedRows,
+      cleaningReport: {
+        originalCount,
+        cleanedCount: cleanedRows.length,
+        duplicatesRemoved,
+        missingFilled,
+        invalidFixed,
+        qualityScoreBefore,
+        qualityScoreAfter,
+        isCleaned: applyCleaning,
+      },
+    };
+  }, [rawDataset, applyCleaning]);
+
+  // Detect numeric and categorical columns automatically
+  const { numericColumns, categoricalColumns } = useMemo(() => {
+    if (preparedDataset.length === 0) {
+      return { numericColumns: [] as string[], categoricalColumns: [] as string[] };
+    }
+    const keys = Object.keys(preparedDataset[0]);
+    const nums: string[] = [];
+    const cats: string[] = [];
+
+    for (const key of keys) {
+      const sampleVals = preparedDataset
+        .map((r) => r[key])
+        .filter((v) => v !== null && v !== undefined);
+      const numericRatio =
+        sampleVals.length > 0
+          ? sampleVals.filter((v) => typeof v === "number").length / sampleVals.length
+          : 0;
+      if (numericRatio >= 0.6) {
+        nums.push(key);
+      } else {
+        cats.push(key);
+      }
+    }
+    return { numericColumns: nums, categoricalColumns: cats };
+  }, [preparedDataset]);
+
+  const activeMetricCol = useMemo(() => {
+    if (selectedMetricCol && numericColumns.includes(selectedMetricCol)) {
+      return selectedMetricCol;
+    }
+    return (
+      numericColumns.find((c) => c.includes("cost") || c.includes("spend")) ??
+      numericColumns[0] ??
+      ""
+    );
+  }, [selectedMetricCol, numericColumns]);
+
+  const activeGroupCol = useMemo(() => {
+    if (selectedGroupCol && categoricalColumns.includes(selectedGroupCol)) {
+      return selectedGroupCol;
+    }
+    return (
+      categoricalColumns.find(
+        (c) => c === "model" || c === "department" || c === "provider"
+      ) ??
+      categoricalColumns[0] ??
+      ""
+    );
+  }, [selectedGroupCol, categoricalColumns]);
+
+  // Stage 4: Statistical Modeling & Anomaly Engine
+  const columnModels: ColumnStats[] = useMemo(() => {
+    return numericColumns.map((col) => {
+      const vals = preparedDataset
+        .map((r) => r[col])
+        .filter((v): v is number => typeof v === "number" && !Number.isNaN(v));
+
+      const count = vals.length;
+      if (count === 0) {
+        return {
+          column: col,
+          count: 0,
+          mean: 0,
+          median: 0,
+          stdDev: 0,
+          min: 0,
+          max: 0,
+          outlierCount: 0,
+          trendSlope: 0,
+        };
+      }
+
+      const mean = vals.reduce((a, b) => a + b, 0) / count;
+      const median = computePercentile(vals, 50);
+      const variance =
+        vals.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / count;
+      const stdDev = Math.sqrt(variance);
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const outlierCount =
+        stdDev > 0
+          ? vals.filter((v) => Math.abs((v - mean) / stdDev) > 1.8).length
+          : 0;
+
+      // Simple linear regression slope across record index
+      const xMean = (count - 1) / 2;
+      let num = 0;
+      let den = 0;
+      vals.forEach((y, x) => {
+        num += (x - xMean) * (y - mean);
+        den += Math.pow(x - xMean, 2);
+      });
+      const trendSlope = den > 0 ? num / den : 0;
+
+      return {
+        column: col,
+        count,
+        mean,
+        median,
+        stdDev,
+        min,
+        max,
+        outlierCount,
+        trendSlope,
+      };
+    });
+  }, [numericColumns, preparedDataset]);
+
+  // Grouped aggregation for Stage 5 visualization
+  const groupedChartData = useMemo(() => {
+    if (!activeGroupCol || !activeMetricCol || preparedDataset.length === 0) {
+      return [];
+    }
+    const agg = new Map<string, { group: string; total: number; count: number }>();
+    for (const row of preparedDataset) {
+      const g = String(row[activeGroupCol] ?? "Unknown");
+      const val = typeof row[activeMetricCol] === "number" ? (row[activeMetricCol] as number) : 0;
+      const cur = agg.get(g) ?? { group: g, total: 0, count: 0 };
+      cur.total += val;
+      cur.count += 1;
+      agg.set(g, cur);
+    }
+    return Array.from(agg.values())
+      .map((item) => ({
+        group: item.group,
+        total: Number(item.total.toFixed(4)),
+        average: Number((item.total / Math.max(1, item.count)).toFixed(4)),
+        count: item.count,
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [activeGroupCol, activeMetricCol, preparedDataset]);
+
+  // Stage 5: Automated Executive Decision Insights
+  const executiveInsights = useMemo(() => {
+    if (preparedDataset.length === 0) {
+      return [
+        "No records loaded yet. Switch to External Sample CSV or ingest live telemetry to run the 5-stage analysis pipeline.",
+      ];
+    }
+
+    const insights: string[] = [];
+    const topGroup = groupedChartData[0];
+    const bottomGroup = groupedChartData[groupedChartData.length - 1];
+    const primaryStat = columnModels.find((c) => c.column === activeMetricCol);
+
+    if (cleaningReport.duplicatesRemoved > 0 || cleaningReport.missingFilled > 0) {
+      insights.push(
+        applyCleaning
+          ? `Data Hygiene Applied: Removed ${cleaningReport.duplicatesRemoved} duplicate row(s) and imputed ${cleaningReport.missingFilled} missing cell(s), lifting dataset integrity from ${cleaningReport.qualityScoreBefore}% to 100%.`
+          : `Data Hygiene Warning: ${cleaningReport.duplicatesRemoved} duplicate row(s) and ${cleaningReport.missingFilled} missing value(s) remain uncleaned (${cleaningReport.qualityScoreBefore}% health) and may skew averages.`
+      );
+    }
+
+    if (topGroup && bottomGroup && topGroup.group !== bottomGroup.group) {
+      insights.push(
+        `Concentration Driver: "${topGroup.group}" leads ${activeMetricCol} at ${topGroup.total.toLocaleString()} (${topGroup.count} records), outpacing "${bottomGroup.group}" (${bottomGroup.total.toLocaleString()}).`
+      );
+    }
+
+    if (primaryStat) {
+      const direction =
+        primaryStat.trendSlope > 0.0001
+          ? "upward trajectory"
+          : primaryStat.trendSlope < -0.0001
+          ? "downward trajectory"
+          : "stable baseline";
+      insights.push(
+        `Statistical Modeling (${primaryStat.column}): Mean = ${primaryStat.mean.toFixed(
+          3
+        )}, Median = ${primaryStat.median.toFixed(
+          3
+        )}, StdDev = ${primaryStat.stdDev.toFixed(
+          3
+        )} across a ${direction} (${primaryStat.outlierCount} statistical outlier(s) detected).`
+      );
+    }
+
+    const goalRecommendation: Record<AnalysisGoal, string> = {
+      cost_optimization: `Decision Action: Audit "${
+        topGroup?.group ?? "top-spend segment"
+      }" workloads and shift routine high-frequency traffic toward lower unit-cost tiers to compress burn.`,
+      sla_bottlenecks: `Decision Action: Investigate tail-latency outliers in "${
+        topGroup?.group ?? "primary segment"
+      }" and enforce timeout/fallback routing above P95 thresholds.`,
+      anomaly_detection: `Decision Action: Quarantine the ${
+        primaryStat?.outlierCount ?? 0
+      } Z-score outlier record(s) for automated security and billing anomaly review.`,
+      executive_discovery: `Decision Action: Scale capacity in high-performing segments while automating weekly CSV/Markdown executive snapshots for leadership review.`,
+    };
+    insights.push(goalRecommendation[analysisGoal]);
+
+    return insights;
+  }, [
+    preparedDataset.length,
+    groupedChartData,
+    columnModels,
+    activeMetricCol,
+    cleaningReport,
+    applyCleaning,
+    analysisGoal,
+  ]);
+
+  // Telemetry KPIs
   const filteredLogs = useMemo(() => {
     if (providerFilter === "ALL") return logs;
     return logs.filter((item) => item.provider === providerFilter);
@@ -163,79 +605,6 @@ export default function VektorisDashboard() {
     });
   }, [filteredLogs]);
 
-  const providerAnalytics = useMemo(() => {
-    const map = new Map<
-      Provider,
-      { provider: Provider; requests: number; tokens: number; spend: number; avgLatency: number }
-    >();
-
-    for (const log of logs) {
-      const existing = map.get(log.provider) ?? {
-        provider: log.provider,
-        requests: 0,
-        tokens: 0,
-        spend: 0,
-        avgLatency: 0,
-      };
-      const nextRequests = existing.requests + 1;
-      existing.avgLatency = Math.round(
-        (existing.avgLatency * existing.requests + log.latencyMs) / nextRequests
-      );
-      existing.requests = nextRequests;
-      existing.tokens += log.inputTokens + log.outputTokens;
-      existing.spend += log.costUsd;
-      map.set(log.provider, existing);
-    }
-
-    return Array.from(map.values()).map((row) => ({
-      ...row,
-      spendRounded: Number(row.spend.toFixed(5)),
-      efficiencyPer1k:
-        row.tokens > 0 ? Number(((row.spend / row.tokens) * 1000).toFixed(5)) : 0,
-    }));
-  }, [logs]);
-
-  const modelLeaderboard = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        model: string;
-        provider: Provider;
-        calls: number;
-        totalTokens: number;
-        totalCost: number;
-        p95Latency: number;
-        latencies: number[];
-      }
-    >();
-
-    for (const log of logs) {
-      const cur = map.get(log.model) ?? {
-        model: log.model,
-        provider: log.provider,
-        calls: 0,
-        totalTokens: 0,
-        totalCost: 0,
-        p95Latency: 0,
-        latencies: [],
-      };
-      cur.calls += 1;
-      cur.totalTokens += log.inputTokens + log.outputTokens;
-      cur.totalCost += log.costUsd;
-      cur.latencies.push(log.latencyMs);
-      map.set(log.model, cur);
-    }
-
-    return Array.from(map.values())
-      .map((item) => ({
-        ...item,
-        p95Latency: computePercentile(item.latencies, 95),
-        costPer1k:
-          item.totalTokens > 0 ? (item.totalCost / item.totalTokens) * 1000 : 0,
-      }))
-      .sort((a, b) => b.totalCost - a.totalCost);
-  }, [logs]);
-
   const curlSnippet = `curl -X POST "${origin}/api/telemetry" \\
   -H "Content-Type: application/json" \\
   -H "x-vektoris-key: ${DEMO_KEY}" \\
@@ -247,35 +616,73 @@ export default function VektorisDashboard() {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function handleExportCsv() {
-    const headers = [
-      "id",
-      "time",
-      "provider",
-      "model",
-      "inputTokens",
-      "outputTokens",
-      "latencyMs",
-      "costUsd",
+  function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setExternalDatasetName(file.name);
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const content = String(ev.target?.result ?? "");
+      if (file.name.endsWith(".json")) {
+        try {
+          const parsed = JSON.parse(content);
+          if (Array.isArray(parsed)) {
+            setExternalRecords(parsed);
+            setDataSourceMode("external_csv");
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      } else {
+        const parsed = parseCsvText(content);
+        if (parsed.length > 0) {
+          setExternalRecords(parsed);
+          setDataSourceMode("external_csv");
+        }
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function handleExportExecutiveReport() {
+    const goalInfo = GOAL_META[analysisGoal];
+    const lines = [
+      `# VEKTORIS ENTERPRISE DATA ANALYSIS REPORT`,
+      `Generated: ${new Date().toISOString()}`,
+      `Dataset Source: ${
+        dataSourceMode === "external_csv" ? externalDatasetName : "Live AI Telemetry Stream"
+      }`,
+      ``,
+      `## 1. Defined Goal`,
+      `- Objective: ${goalInfo.title}`,
+      `- Core Question: ${goalInfo.question}`,
+      ``,
+      `## 2. Data Collection & Cleaning Summary`,
+      `- Raw Records Collected: ${cleaningReport.originalCount}`,
+      `- Clean Records Modeled: ${cleaningReport.cleanedCount}`,
+      `- Duplicates Removed: ${cleaningReport.duplicatesRemoved}`,
+      `- Missing Values Imputed: ${cleaningReport.missingFilled}`,
+      `- Integrity Score: ${cleaningReport.qualityScoreBefore}% -> ${cleaningReport.qualityScoreAfter}%`,
+      ``,
+      `## 3. Statistical Modeling Summary`,
+      ...columnModels.map(
+        (m) =>
+          `- **${m.column}**: Mean=${m.mean.toFixed(4)}, Median=${m.median.toFixed(
+            4
+          )}, StdDev=${m.stdDev.toFixed(4)}, Range=[${m.min}..${m.max}], Outliers=${
+            m.outlierCount
+          }`
+      ),
+      ``,
+      `## 4. Executive Insights & Decision Recommendations`,
+      ...executiveInsights.map((ins) => `- ${ins}`),
     ];
-    const rows = filteredLogs.map((l) =>
-      [
-        l.id,
-        l.time,
-        l.provider,
-        l.model,
-        l.inputTokens,
-        l.outputTokens,
-        l.latencyMs,
-        l.costUsd.toFixed(6),
-      ].join(",")
-    );
-    const csv = [headers.join(","), ...rows].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `vektoris-analytics-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `vektoris-executive-report-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -319,32 +726,19 @@ export default function VektorisDashboard() {
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium mb-2">
               <Sparkles className="w-3.5 h-3.5" />
-              VEKTORIS ENTERPRISE • AI OBSERVABILITY &amp; DATA ANALYTICS
+              VEKTORIS ENTERPRISE • TELEMETRY &amp; 5-STAGE DATA ANALYTICS ENGINE
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
-              AI Spend Governance &amp; Data Intelligence Suite
+              Enterprise Intelligence &amp; Decision Command Center
             </h1>
             <p className="text-slate-400 text-sm mt-1">
-              Real-time LLM ingestion at{" "}
-              <code className="text-emerald-400">/api/telemetry</code> paired with
-              warehouse-grade cost, latency, and efficiency analytics.
+              End-to-end data ingestion, automated hygiene, statistical modeling, and
+              executive decision intelligence.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1">
-              <button
-                type="button"
-                onClick={() => setActiveSector("telemetry")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  activeSector === "telemetry"
-                    ? "bg-emerald-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5" />
-                Live Telemetry
-              </button>
               <button
                 type="button"
                 onClick={() => setActiveSector("analytics")}
@@ -355,17 +749,29 @@ export default function VektorisDashboard() {
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
-                Data Analytics Sector
+                Data Analytics Pipeline
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSector("telemetry")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeSector === "telemetry"
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                Live AI Telemetry
               </button>
             </div>
 
             <button
               type="button"
-              onClick={handleExportCsv}
+              onClick={handleExportExecutiveReport}
               className="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-sky-400" />
-              Export CSV
+              Export Executive Report
             </button>
 
             <button
@@ -379,153 +785,294 @@ export default function VektorisDashboard() {
           </div>
         </header>
 
-        {/* Enterprise Budget Guardrail & Filter Bar */}
-        <section className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
-              <Filter className="w-3.5 h-3.5 text-sky-400" />
-              Provider Slice:
-            </div>
-            {(["ALL", "OpenAI", "Anthropic", "Google"] as const).map((prov) => (
-              <button
-                key={prov}
-                type="button"
-                onClick={() => setProviderFilter(prov)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                  providerFilter === prov
-                    ? "bg-slate-800 border-emerald-500/60 text-emerald-300"
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {prov}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 text-xs text-slate-300">
-              <ShieldAlert
-                className={`w-4 h-4 ${
-                  globalSpend >= budgetCapUsd ? "text-rose-400" : "text-emerald-400"
-                }`}
-              />
-              <span>Org Spend Cap ($):</span>
-              <input
-                type="number"
-                step="0.05"
-                min="0.01"
-                value={budgetCapUsd}
-                onChange={(e) => setBudgetCapUsd(Math.max(0.01, Number(e.target.value)))}
-                className="w-20 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-white"
-              />
-            </div>
-            <div className="w-36 h-2 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all ${
-                  budgetUsagePct >= 90
-                    ? "bg-rose-500"
-                    : budgetUsagePct >= 70
-                    ? "bg-amber-400"
-                    : "bg-emerald-500"
-                }`}
-                style={{ width: `${budgetUsagePct}%` }}
-              />
-            </div>
-            <span className="text-xs font-mono text-slate-300">
-              {budgetUsagePct}% used
-            </span>
-          </div>
-        </section>
-
-        {globalSpend >= budgetCapUsd && (
-          <div className="flex items-center gap-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 px-4 py-3 text-xs text-rose-200">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>
-              <strong>Budget Guardrail Alert:</strong> Cumulative spend ($
-              {globalSpend.toFixed(4)}) has reached your organization threshold ($
-              {budgetCapUsd.toFixed(2)}). Consider routing high-volume workloads to{" "}
-              <code className="text-emerald-300">gemini-2.5-flash</code>.
-            </span>
-          </div>
-        )}
-
-        {/* Executive KPI Cards */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center justify-between text-slate-400 text-sm">
-              <span>Tracked LLM Spend</span>
-              <DollarSign className="w-4 h-4 text-emerald-400" />
-            </div>
-            <p className="text-2xl font-bold text-white mt-2">
-              ${totals.totalSpend.toFixed(4)}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Across {filteredLogs.length} filtered requests
-            </p>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center justify-between text-slate-400 text-sm">
-              <span>Total Tokens Processed</span>
-              <Database className="w-4 h-4 text-sky-400" />
-            </div>
-            <p className="text-2xl font-bold text-white mt-2">
-              {totals.totalTokens.toLocaleString()}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              ${totals.costPer1kTokens.toFixed(5)} / 1K tokens
-            </p>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center justify-between text-slate-400 text-sm">
-              <span>Mean / P50 Latency</span>
-              <Zap className="w-4 h-4 text-amber-400" />
-            </div>
-            <p className="text-2xl font-bold text-white mt-2">
-              {totals.avgLatency} ms
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Median (P50): {totals.p50Latency} ms
-            </p>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center justify-between text-slate-400 text-sm">
-              <span>Tail Latency (P95 SLA)</span>
-              <Gauge className="w-4 h-4 text-purple-400" />
-            </div>
-            <p className="text-2xl font-bold text-white mt-2">
-              {totals.p95Latency} ms
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              95th percentile SLA benchmark
-            </p>
-          </div>
-        </section>
-
         {activeSector === "analytics" ? (
-          /* DATA ANALYTICS SECTOR */
-          <section className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-sky-400" />
-                    Spend Attribution by Provider (USD)
-                  </h2>
-                  <span className="text-xs text-slate-400">BI Warehouse View</span>
+          /* 5-STAGE DATA ANALYTICS SECTOR */
+          <div className="space-y-6">
+            {/* STAGES 1, 2, 3 WORKFLOW CONTROL DECK */}
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* STAGE 1: DEFINE GOALS */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                    Stage 1 • Define Goals
+                  </span>
+                  <Target className="w-4 h-4 text-sky-400" />
                 </div>
+                <h2 className="text-base font-semibold text-white">
+                  Business Question &amp; Objective
+                </h2>
+                <select
+                  value={analysisGoal}
+                  onChange={(e) => setAnalysisGoal(e.target.value as AnalysisGoal)}
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
+                >
+                  <option value="cost_optimization">
+                    Cost &amp; Unit Economics Optimization
+                  </option>
+                  <option value="sla_bottlenecks">
+                    SLA &amp; Latency Bottleneck Diagnosis
+                  </option>
+                  <option value="anomaly_detection">
+                    Statistical Anomaly &amp; Outlier Detection
+                  </option>
+                  <option value="executive_discovery">
+                    General Executive Discovery &amp; Forecasting
+                  </option>
+                </select>
+                <p className="text-xs text-slate-400 leading-relaxed bg-slate-950/70 border border-slate-800/80 rounded-xl p-3">
+                  {GOAL_META[analysisGoal].question}
+                </p>
+              </div>
+
+              {/* STAGE 2: COLLECT DATA */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                    Stage 2 • Collect Data
+                  </span>
+                  <Database className="w-4 h-4 text-emerald-400" />
+                </div>
+                <h2 className="text-base font-semibold text-white">
+                  Internal Stream or External Dataset
+                </h2>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDataSourceMode("external_csv")}
+                    className={`px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                      dataSourceMode === "external_csv"
+                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400"
+                    }`}
+                  >
+                    Enterprise CSV / JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDataSourceMode("telemetry")}
+                    className={`px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                      dataSourceMode === "telemetry"
+                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400"
+                    }`}
+                  >
+                    Live Telemetry ({logs.length})
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <label className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-slate-200 cursor-pointer transition">
+                    <Upload className="w-3.5 h-3.5 text-sky-400" />
+                    Upload CSV / JSON
+                    <input
+                      type="file"
+                      accept=".csv,.json"
+                      onChange={handleCsvUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExternalRecords(parseCsvText(SAMPLE_DIRTY_CSV));
+                      setExternalDatasetName("enterprise_ai_ops_q4.csv");
+                      setDataSourceMode("external_csv");
+                    }}
+                    className="rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-slate-300 cursor-pointer transition"
+                  >
+                    Load Sample
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Active Source:{" "}
+                  <span className="text-slate-300 font-medium">
+                    {dataSourceMode === "external_csv"
+                      ? externalDatasetName
+                      : "Live /api/telemetry Stream"}
+                  </span>{" "}
+                  ({cleaningReport.originalCount} raw rows)
+                </p>
+              </div>
+
+              {/* STAGE 3: CLEAN & PREPARE */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                    Stage 3 • Clean &amp; Prepare
+                  </span>
+                  <Wand2 className="w-4 h-4 text-amber-400" />
+                </div>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white">
+                    Automated Data Hygiene
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setApplyCleaning((prev) => !prev)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      applyCleaning
+                        ? "bg-emerald-500 text-slate-950"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    {applyCleaning ? "Auto-Clean ON" : "Raw Uncleaned"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <div>
+                    <p className="text-sm font-bold text-rose-400">
+                      {cleaningReport.duplicatesRemoved}
+                    </p>
+                    <p className="text-[10px] text-slate-500">Duplicates</p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-amber-300">
+                      {cleaningReport.missingFilled}
+                    </p>
+                    <p className="text-[10px] text-slate-500">Nulls Imputed</p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-emerald-400">
+                      {cleaningReport.qualityScoreAfter}%
+                    </p>
+                    <p className="text-[10px] text-slate-500">Health Score</p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {applyCleaning
+                    ? `Deduplicated & median-imputed ${cleaningReport.originalCount} → ${cleaningReport.cleanedCount} clean records.`
+                    : `Showing uncleaned raw records (${cleaningReport.qualityScoreBefore}% integrity).`}
+                </p>
+              </div>
+            </section>
+
+            {/* STAGE 4: ANALYZE & MODEL */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-purple-400">
+                    Stage 4 • Analyze &amp; Model
+                  </span>
+                  <h2 className="text-lg font-semibold text-white">
+                    Statistical Distribution, Trend Slopes &amp; Z-Score Outlier Engine
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-400">
+                  Modeling {preparedDataset.length} prepared records across{" "}
+                  {numericColumns.length} numeric dimensions
+                </span>
+              </div>
+
+              {columnModels.length === 0 ? (
+                <p className="text-xs text-slate-400 py-6">
+                  No numeric columns available yet. Load the sample dataset or ingest live
+                  telemetry calls.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400">
+                        <th className="py-2 pr-4">Numeric Feature</th>
+                        <th className="py-2 pr-4">Mean</th>
+                        <th className="py-2 pr-4">Median</th>
+                        <th className="py-2 pr-4">Std Dev (σ)</th>
+                        <th className="py-2 pr-4">Min / Max</th>
+                        <th className="py-2 pr-4">Z-Outliers</th>
+                        <th className="py-2">Trend Slope</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {columnModels.map((stat) => (
+                        <tr key={stat.column}>
+                          <td className="py-3 pr-4 font-semibold text-white">
+                            {stat.column}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-200">
+                            {stat.mean.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-sky-300">
+                            {stat.median.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-300">
+                            {stat.stdDev.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-400">
+                            {stat.min.toFixed(2)} – {stat.max.toFixed(2)}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-medium ${
+                                stat.outlierCount > 0
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-emerald-500/10 text-emerald-300"
+                              }`}
+                            >
+                              {stat.outlierCount} detected
+                            </span>
+                          </td>
+                          <td className="py-3 font-mono text-emerald-400">
+                            {stat.trendSlope >= 0 ? "+" : ""}
+                            {stat.trendSlope.toFixed(4)} / row
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* STAGE 5: INTERPRET & SHARE */}
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                      Stage 5 • Interpret &amp; Share
+                    </span>
+                    <h2 className="text-lg font-semibold text-white">
+                      Dimensional Aggregation Chart
+                    </h2>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={activeGroupCol}
+                      onChange={(e) => setSelectedGroupCol(e.target.value)}
+                      className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {categoricalColumns.map((c) => (
+                        <option key={c} value={c}>
+                          Group by: {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={activeMetricCol}
+                      onChange={(e) => setSelectedMetricCol(e.target.value)}
+                      className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {numericColumns.map((c) => (
+                        <option key={c} value={c}>
+                          Metric: {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div className="h-64 w-full">
-                  {providerAnalytics.length === 0 ? (
+                  {groupedChartData.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-xs text-slate-500">
-                      Ingest telemetry calls to populate provider attribution analytics.
+                      Load data above to render dimensional visual analytics.
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={providerAnalytics}>
+                      <BarChart data={groupedChartData}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis dataKey="provider" stroke="#94a3b8" fontSize={12} />
+                        <XAxis dataKey="group" stroke="#94a3b8" fontSize={12} />
                         <YAxis stroke="#94a3b8" fontSize={12} />
                         <Tooltip
                           contentStyle={{
@@ -534,11 +1081,15 @@ export default function VektorisDashboard() {
                             borderRadius: "12px",
                           }}
                         />
-                        <Bar dataKey="spendRounded" name="Spend ($)" radius={[8, 8, 0, 0]}>
-                          {providerAnalytics.map((entry) => (
+                        <Bar dataKey="total" name={`Total ${activeMetricCol}`} radius={[8, 8, 0, 0]}>
+                          {groupedChartData.map((_, idx) => (
                             <Cell
-                              key={entry.provider}
-                              fill={PROVIDER_COLORS[entry.provider]}
+                              key={idx}
+                              fill={
+                                ["#38bdf8", "#10b981", "#f59e0b", "#a855f7", "#f43f5e"][
+                                  idx % 5
+                                ]
+                              }
                             />
                           ))}
                         </Bar>
@@ -548,221 +1099,316 @@ export default function VektorisDashboard() {
                 </div>
               </div>
 
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-emerald-400" />
-                    Model Unit Economics &amp; SLA Matrix
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                    <Lightbulb className="w-4 h-4 text-amber-400" />
+                    Executive Findings &amp; Decisions
                   </h2>
-                  <span className="text-xs text-slate-400">Cost / 1K &amp; P95</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 </div>
-                {modelLeaderboard.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-12 text-center">
-                    No model runs recorded yet. Switch to Live Telemetry or ingest a call below.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-800 text-slate-400">
-                          <th className="py-2 pr-3">Model</th>
-                          <th className="py-2 pr-3">Calls</th>
-                          <th className="py-2 pr-3">Tokens</th>
-                          <th className="py-2 pr-3">P95 SLA</th>
-                          <th className="py-2 pr-3">$/1K Tok</th>
-                          <th className="py-2">Total Spend</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/70">
-                        {modelLeaderboard.map((row) => (
-                          <tr key={row.model}>
-                            <td className="py-3 pr-3 font-semibold text-white">
-                              {row.model}
-                            </td>
-                            <td className="py-3 pr-3 text-slate-300">{row.calls}</td>
-                            <td className="py-3 pr-3 text-slate-300">
-                              {row.totalTokens.toLocaleString()}
-                            </td>
-                            <td className="py-3 pr-3 text-amber-300">
-                              {row.p95Latency} ms
-                            </td>
-                            <td className="py-3 pr-3 text-sky-300">
-                              ${row.costPer1k.toFixed(5)}
-                            </td>
-                            <td className="py-3 text-emerald-400 font-semibold">
-                              ${row.totalCost.toFixed(5)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+
+                <ul className="space-y-3">
+                  {executiveInsights.map((insight, index) => (
+                    <li
+                      key={index}
+                      className="text-xs text-slate-300 leading-relaxed bg-slate-950/80 border border-slate-800 rounded-xl p-3"
+                    >
+                      {insight}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            </div>
-          </section>
-        ) : (
-          /* LIVE TELEMETRY SECTOR */
-          <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            </section>
+
+            {/* PREPARED DATA PREVIEW TABLE */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-emerald-400" />
-                  Cumulative Cost Curve (USD)
+                <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-sky-400" />
+                  Prepared Dataset Warehouse Table ({preparedDataset.length} rows)
                 </h2>
               </div>
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="time" stroke="#94a3b8" fontSize={12} />
-                    <YAxis stroke="#94a3b8" fontSize={12} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#0f172a",
-                        borderColor: "#334155",
-                        borderRadius: "12px",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="spend"
-                      stroke="#10b981"
-                      fill="#10b981"
-                      fillOpacity={0.2}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleLogCall}
-              className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
-            >
-              <h2 className="text-lg font-semibold text-white">Send Live Telemetry</h2>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Model</label>
-                <select
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
-                >
-                  <option value="gpt-4o">gpt-4o (OpenAI)</option>
-                  <option value="claude-3-5-sonnet">
-                    claude-3-5-sonnet (Anthropic)
-                  </option>
-                  <option value="gemini-2.5-flash">
-                    gemini-2.5-flash (Google)
-                  </option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Input Tokens</label>
-                <input
-                  type="number"
-                  value={inputTokens}
-                  onChange={(e) => setInputTokens(Number(e.target.value))}
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  Output Tokens
-                </label>
-                <input
-                  type="number"
-                  value={outputTokens}
-                  onChange={(e) => setOutputTokens(Number(e.target.value))}
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSending}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {isSending ? "Sending..." : "Ingest API Call"}
-              </button>
-            </form>
-          </section>
-        )}
-
-        <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-emerald-400" />
-              Enterprise SDK / Webhook Integration Snippet
-            </h2>
-            <button
-              type="button"
-              onClick={handleCopySnippet}
-              className="inline-flex items-center gap-1.5 text-xs bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  Copied!
-                </>
+              {preparedDataset.length === 0 ? (
+                <p className="text-xs text-slate-400">No rows in active dataset.</p>
               ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy cURL
-                </>
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      {Object.keys(preparedDataset[0]).map((col) => (
+                        <th key={col} className="py-2 pr-4">
+                          {col}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {preparedDataset.slice(0, 15).map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {Object.keys(preparedDataset[0]).map((col) => (
+                          <td key={col} className="py-2.5 pr-4 text-slate-300">
+                            {row[col] === null ? (
+                              <span className="text-rose-400 italic">null</span>
+                            ) : (
+                              String(row[col])
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
-            </button>
+            </section>
           </div>
-          <pre className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-emerald-300 overflow-x-auto">
-            {curlSnippet}
-          </pre>
-        </section>
-
-        <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
-          <h2 className="text-lg font-semibold text-white mb-4">
-            Ingested Telemetry Audit Ledger ({filteredLogs.length})
-          </h2>
-          {filteredLogs.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              No telemetry matching this filter yet. Click &ldquo;Ingest API Call&rdquo; or
-              send a request with <code className="text-emerald-400">x-vektoris-key</code>.
-            </p>
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-4">Time</th>
-                  <th className="py-2 pr-4">Provider</th>
-                  <th className="py-2 pr-4">Model</th>
-                  <th className="py-2 pr-4">Tokens (In / Out)</th>
-                  <th className="py-2 pr-4">Latency</th>
-                  <th className="py-2">Cost</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {filteredLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="py-3 pr-4 text-slate-400">{log.time}</td>
-                    <td className="py-3 pr-4 font-medium text-white">{log.provider}</td>
-                    <td className="py-3 pr-4 text-slate-300">{log.model}</td>
-                    <td className="py-3 pr-4 text-slate-300">
-                      {log.inputTokens.toLocaleString()} /{" "}
-                      {log.outputTokens.toLocaleString()}
-                    </td>
-                    <td className="py-3 pr-4 text-amber-300">{log.latencyMs} ms</td>
-                    <td className="py-3 text-emerald-400 font-medium">
-                      ${log.costUsd.toFixed(5)}
-                    </td>
-                  </tr>
+        ) : (
+          /* LIVE AI TELEMETRY SECTOR */
+          <div className="space-y-6">
+            <section className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                  <Filter className="w-3.5 h-3.5 text-sky-400" />
+                  Provider Slice:
+                </div>
+                {(["ALL", "OpenAI", "Anthropic", "Google"] as const).map((prov) => (
+                  <button
+                    key={prov}
+                    type="button"
+                    onClick={() => setProviderFilter(prov)}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                      providerFilter === prov
+                        ? "bg-slate-800 border-emerald-500/60 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {prov}
+                  </button>
                 ))}
-              </tbody>
-            </table>
-          )}
-        </section>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <ShieldAlert
+                    className={`w-4 h-4 ${
+                      globalSpend >= budgetCapUsd ? "text-rose-400" : "text-emerald-400"
+                    }`}
+                  />
+                  <span>Org Spend Cap ($):</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.01"
+                    value={budgetCapUsd}
+                    onChange={(e) =>
+                      setBudgetCapUsd(Math.max(0.01, Number(e.target.value)))
+                    }
+                    className="w-20 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-white"
+                  />
+                </div>
+                <div className="w-36 h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      budgetUsagePct >= 90
+                        ? "bg-rose-500"
+                        : budgetUsagePct >= 70
+                        ? "bg-amber-400"
+                        : "bg-emerald-500"
+                    }`}
+                    style={{ width: `${budgetUsagePct}%` }}
+                  />
+                </div>
+                <span className="text-xs font-mono text-slate-300">
+                  {budgetUsagePct}% used
+                </span>
+              </div>
+            </section>
+
+            {globalSpend >= budgetCapUsd && (
+              <div className="flex items-center gap-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 px-4 py-3 text-xs text-rose-200">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>
+                  <strong>Budget Guardrail Alert:</strong> Cumulative spend ($
+                  {globalSpend.toFixed(4)}) has reached your organization threshold ($
+                  {budgetCapUsd.toFixed(2)}).
+                </span>
+              </div>
+            )}
+
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Tracked LLM Spend</span>
+                  <DollarSign className="w-4 h-4 text-emerald-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  ${totals.totalSpend.toFixed(4)}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Across {filteredLogs.length} filtered requests
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Total Tokens Processed</span>
+                  <Layers className="w-4 h-4 text-sky-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.totalTokens.toLocaleString()}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  ${totals.costPer1kTokens.toFixed(5)} / 1K tokens
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Mean / P50 Latency</span>
+                  <Zap className="w-4 h-4 text-amber-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.avgLatency} ms
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Median (P50): {totals.p50Latency} ms
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-slate-400 text-sm">
+                  <span>Tail Latency (P95 SLA)</span>
+                  <Gauge className="w-4 h-4 text-purple-400" />
+                </div>
+                <p className="text-2xl font-bold text-white mt-2">
+                  {totals.p95Latency} ms
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  95th percentile SLA benchmark
+                </p>
+              </div>
+            </section>
+
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-emerald-400" />
+                    Cumulative Cost Curve (USD)
+                  </h2>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="time" stroke="#94a3b8" fontSize={12} />
+                      <YAxis stroke="#94a3b8" fontSize={12} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0f172a",
+                          borderColor: "#334155",
+                          borderRadius: "12px",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="spend"
+                        stroke="#10b981"
+                        fill="#10b981"
+                        fillOpacity={0.2}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleLogCall}
+                className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
+              >
+                <h2 className="text-lg font-semibold text-white">Send Live Telemetry</h2>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Model</label>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="gpt-4o">gpt-4o (OpenAI)</option>
+                    <option value="claude-3-5-sonnet">
+                      claude-3-5-sonnet (Anthropic)
+                    </option>
+                    <option value="gemini-2.5-flash">
+                      gemini-2.5-flash (Google)
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Input Tokens
+                  </label>
+                  <input
+                    type="number"
+                    value={inputTokens}
+                    onChange={(e) => setInputTokens(Number(e.target.value))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Output Tokens
+                  </label>
+                  <input
+                    type="number"
+                    value={outputTokens}
+                    onChange={(e) => setOutputTokens(Number(e.target.value))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSending}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 px-4 text-sm transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {isSending ? "Sending..." : "Ingest API Call"}
+                </button>
+              </form>
+            </section>
+
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-emerald-400" />
+                  Enterprise SDK / Webhook Integration Snippet
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleCopySnippet}
+                  className="inline-flex items-center gap-1.5 text-xs bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy cURL
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-emerald-300 overflow-x-auto">
+                {curlSnippet}
+              </pre>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );
