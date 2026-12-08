@@ -22,6 +22,7 @@ import {
   Layers,
   Lightbulb,
   Lock,
+  Plug,
   Plus,
   RefreshCw,
   Search,
@@ -51,8 +52,14 @@ import {
 import { getPythonSdk, getTypeScriptSdk } from "@/lib/sdkTemplates";
 
 type Provider = "OpenAI" | "Anthropic" | "Google";
-type ActiveSector = "landing" | "telemetry" | "analytics" | "vault" | "webhooks";
-type PlanId = "starter" | "guardrail" | "done-with-you";
+type ActiveSector =
+  | "landing"
+  | "telemetry"
+  | "analytics"
+  | "bridge"
+  | "vault"
+  | "webhooks";
+type PlanId = "csv-solo" | "ai-pulse" | "growth-ops" | "enterprise-grid";
 type SdkLanguage = "typescript" | "python" | "curl";
 type AnalysisGoal =
   | "cost_optimization"
@@ -127,12 +134,15 @@ interface ColumnStats {
 interface PlanEntitlements {
   id: PlanId;
   name: string;
+  audience: string;
   price: string;
   cadence: string;
   tag: string;
   summary: string;
   maxKeys: number;
   canAccessTelemetry: boolean;
+  canAccessAnalytics: boolean;
+  canAccessBridge: boolean;
   canAccessWebhooks: boolean;
   canExportReport: boolean;
   canUseFinopsSim: boolean;
@@ -180,66 +190,99 @@ const GOAL_META: Record<
 
 const PLANS: PlanEntitlements[] = [
   {
-    id: "starter",
-    name: "Starter Pilot",
-    price: "$0",
-    cadence: "2-week trial",
-    tag: "Data & CSV hygiene only",
+    id: "csv-solo",
+    name: "CSV & Data Hygiene",
+    audience: "Local shops, freelancers, ops leads",
+    price: "$9",
+    cadence: "/ month",
+    tag: "Separate Data Plan",
     summary:
-      "Clean messy CSV/JSON spreadsheets, check data health scores, run group charts, and export cleaned CSV files. Live AI telemetry & webhook alerts are locked.",
+      "Dedicated spreadsheet & CSV/JSON cleaning, duplicate removal, null imputation, Z-score stats, and clean CSV exports—without paying for AI telemetry or webhooks.",
     maxKeys: 1,
     canAccessTelemetry: false,
+    canAccessAnalytics: true,
+    canAccessBridge: false,
     canAccessWebhooks: false,
     canExportReport: false,
     canUseFinopsSim: false,
     defaultSector: "analytics",
     features: [
       "5-Stage Data Analytics & CSV/JSON cleaning",
-      "Cleaned CSV export (Executive MD locked)",
-      "Up to 1 API key in Vault",
-      "Locked: Live AI Telemetry & Webhook Alerts",
+      "Cleaned CSV download + 1 API key",
+      "Locked: Live AI Telemetry & Embedded Bridge",
+      "Locked: Executive Report MD & Alert Webhooks",
     ],
   },
   {
-    id: "guardrail",
-    name: "Guardrail Pro",
-    price: "$49",
+    id: "ai-pulse",
+    name: "AI Pulse + Bridge",
+    audience: "Indie devs, startups, AI apps",
+    price: "$19",
     cadence: "/ month",
-    tag: "Most popular • Full self-serve",
+    tag: "Separate AI & Embed Plan",
     summary:
-      "Unlocks Live AI Telemetry (spend, tokens, P50/P95 latency, provider split), FinOps 90-day simulator, Executive Report exports, and up to 5 keys.",
-    maxKeys: 5,
+      "Built for teams tracking OpenAI, Anthropic, and Gemini spend/latency plus embedding the Vektoris Logic Bridge into external websites or apps.",
+    maxKeys: 3,
     canAccessTelemetry: true,
+    canAccessAnalytics: false,
+    canAccessBridge: true,
+    canAccessWebhooks: false,
+    canExportReport: false,
+    canUseFinopsSim: false,
+    defaultSector: "telemetry",
+    features: [
+      "Live LLM Telemetry, P50/P95 & model leaderboard",
+      "Embedded Logic Bridge (<script> + window.VektorisBridge)",
+      "Up to 3 departmental API keys",
+      "Locked: CSV Studio, FinOps Sim & Alert Webhooks",
+    ],
+  },
+  {
+    id: "growth-ops",
+    name: "Growth Ops Bundle",
+    audience: "Scaling teams & multi-product orgs",
+    price: "$39",
+    cadence: "/ month",
+    tag: "Most popular • Telemetry + Data + Bridge",
+    summary:
+      "Combines Live AI Telemetry, 5-Stage Data Analytics, the Embedded Logic Bridge, 90-day FinOps simulation, Executive Markdown reports, and up to 10 keys.",
+    maxKeys: 10,
+    canAccessTelemetry: true,
+    canAccessAnalytics: true,
+    canAccessBridge: true,
     canAccessWebhooks: false,
     canExportReport: true,
     canUseFinopsSim: true,
-    defaultSector: "telemetry",
+    defaultSector: "bridge",
     features: [
-      "Everything in Starter Pilot + Executive Report MD",
-      "Live AI Telemetry, model leaderboard & SDK hub",
-      "90-Day FinOps burn & routing simulator",
-      "Up to 5 API keys (Automated Webhooks locked)",
+      "Everything in CSV & Data Hygiene + AI Pulse",
+      "Embedded Logic Bridge + 90-Day FinOps Simulator",
+      "Executive Report (.md) export + up to 10 keys",
+      "Locked: Automated SLA & Spend Alert Webhooks",
     ],
   },
   {
-    id: "done-with-you",
-    name: "Done-With-You Setup",
-    price: "$199",
-    cadence: "setup + $79/mo",
-    tag: "All services unlocked",
+    id: "enterprise-grid",
+    name: "Enterprise Grid",
+    audience: "High-volume & multi-department companies",
+    price: "$89",
+    cadence: "/ month",
+    tag: "100% Unlocked + Webhooks",
     summary:
-      "Full access across every module: Live Telemetry, 5-Stage Data Analytics, unlimited keys, and automated Slack/webhook SLA & spend alerts.",
+      "Every module unlocked with zero feature locks: unlimited API keys, automated latency/spend webhook alerts, Embedded Logic Bridge, CSV Studio, and FinOps modeling.",
     maxKeys: 999,
     canAccessTelemetry: true,
+    canAccessAnalytics: true,
+    canAccessBridge: true,
     canAccessWebhooks: true,
     canExportReport: true,
     canUseFinopsSim: true,
     defaultSector: "webhooks",
     features: [
-      "All services unlocked: Telemetry, Analytics, Vault & Alerts",
+      "All services unlocked: Telemetry, Analytics, Bridge & Alerts",
       "Automated SLA & spend cap webhook dispatches",
       "Unlimited departmental API keys",
-      "Hands-off setup & monthly cost/ops audit",
+      "Full CSV + Markdown reporting & FinOps forecasting",
     ],
   },
 ];
@@ -247,18 +290,18 @@ const PLANS: PlanEntitlements[] = [
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "Choose Your Plan & Scope",
-    desc: "Pick Starter Pilot for CSV cleanup, Guardrail Pro for AI cost & latency observability, or Done-With-You for full automated alerting and setup.",
+    title: "Pick Only What You Need (or Bundle)",
+    desc: "Start at $9/mo for CSV/Data Hygiene, $19/mo for AI Pulse + Embedded Bridge, $39/mo for Growth Ops, or $89/mo for Enterprise Grid with automated webhooks.",
   },
   {
     step: "02",
-    title: "Ingest API Calls or Upload Data",
-    desc: "Stream OpenAI, Anthropic, and Gemini calls via our SDK/REST endpoint or drop in messy CSV/JSON files with duplicates and missing values.",
+    title: "Connect SDK, CSV, or Logic Bridge",
+    desc: "Stream LLM calls via SDK/REST, upload messy CSV/JSON files, or drop the Vektoris Bridge script onto any external site to evaluate feature gates and send events.",
   },
   {
     step: "03",
-    title: "Catch Waste Before It Compounds",
-    desc: "Spot expensive models, P95 latency spikes, and Z-score anomalies—then trigger webhooks or export clean reports in one click.",
+    title: "Enforce Gates, Cut Waste & Alert",
+    desc: "Spot P95 latency spikes, Z-score anomalies, and expensive models—and dispatch real-time webhook alerts before spend or SLAs spiral.",
   },
 ];
 
@@ -315,7 +358,7 @@ export default function VektorisDashboard() {
   const [webhookRules, setWebhookRules] = useState<WebhookRule[]>([]);
   const [webhookEvents, setWebhookEvents] = useState<WebhookEventLog[]>([]);
 
-  const [currentPlanId, setCurrentPlanId] = useState<PlanId>("starter");
+  const [currentPlanId, setCurrentPlanId] = useState<PlanId>("csv-solo");
   const [activeSector, setActiveSector] = useState<ActiveSector>("landing");
   const [lockedNotice, setLockedNotice] = useState<string>("");
 
@@ -345,7 +388,19 @@ export default function VektorisDashboard() {
   const [outputTokens, setOutputTokens] = useState<number>(800);
   const [isSending, setIsSending] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
+  const [bridgeCopied, setBridgeCopied] = useState<boolean>(false);
   const [origin, setOrigin] = useState<string>("http://localhost:3000");
+
+  const [bridgeGateRule, setBridgeGateRule] = useState<
+    "telemetry" | "csvCleaner" | "logicBridge" | "webhooks"
+  >("logicBridge");
+  const [bridgeContextLabel, setBridgeContextLabel] = useState<string>(
+    "checkout_copilot_widget"
+  );
+  const [bridgeEvalOutput, setBridgeEvalOutput] = useState<string>(
+    'Click "Evaluate Bridge Gate" to test live plan-based logic.'
+  );
+  const [bridgeSendingEvent, setBridgeSendingEvent] = useState<boolean>(false);
 
   const [analysisGoal, setAnalysisGoal] = useState<AnalysisGoal>("cost_optimization");
   const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("external_csv");
@@ -424,8 +479,14 @@ export default function VektorisDashboard() {
     const chosen = PLANS.find((p) => p.id === planId) ?? PLANS[0];
     setCurrentPlanId(chosen.id);
     setLockedNotice("");
-    if (chosen.id === "starter") {
+    if (!chosen.canAccessTelemetry) {
       setDataSourceMode("external_csv");
+    }
+    if (typeof window !== "undefined") {
+      const w = window as unknown as {
+        VektorisBridge?: { setPlan?: (p: string) => void };
+      };
+      w.VektorisBridge?.setPlan?.(chosen.id);
     }
     if (navigateToDefault) {
       setActiveSector(chosen.defaultSector);
@@ -435,20 +496,83 @@ export default function VektorisDashboard() {
   function handleNavigateSector(sector: ActiveSector) {
     if (sector === "telemetry" && !activePlan.canAccessTelemetry) {
       setLockedNotice(
-        `Live AI Telemetry is locked on ${activePlan.name}. Upgrade to Guardrail Pro or Done-With-You Setup to unlock.`
+        `Live AI Telemetry is not included in ${activePlan.name}. Switch to AI Pulse + Bridge ($19/mo), Growth Ops ($39/mo), or Enterprise Grid ($89/mo).`
+      );
+      setActiveSector("landing");
+      return;
+    }
+    if (sector === "analytics" && !activePlan.canAccessAnalytics) {
+      setLockedNotice(
+        `5-Stage CSV & Data Analytics is not included in ${activePlan.name}. Switch to CSV & Data Hygiene ($9/mo), Growth Ops ($39/mo), or Enterprise Grid ($89/mo).`
+      );
+      setActiveSector("landing");
+      return;
+    }
+    if (sector === "bridge" && !activePlan.canAccessBridge) {
+      setLockedNotice(
+        `Embedded Logic Bridge is locked on ${activePlan.name}. Switch to AI Pulse + Bridge ($19/mo), Growth Ops ($39/mo), or Enterprise Grid ($89/mo).`
       );
       setActiveSector("landing");
       return;
     }
     if (sector === "webhooks" && !activePlan.canAccessWebhooks) {
       setLockedNotice(
-        `Automated SLA & Spend Webhooks are locked on ${activePlan.name}. Switch to Done-With-You Setup to enable alert webhooks.`
+        `Automated SLA & Spend Webhooks are included on Enterprise Grid ($89/mo). Upgrade to enable automated alert webhooks.`
       );
       setActiveSector("landing");
       return;
     }
     setLockedNotice("");
     setActiveSector(sector);
+  }
+
+  function handleEvaluateBridgeGate() {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as {
+      VektorisBridge?: {
+        setPlan?: (p: string) => void;
+        evaluateGate?: (
+          rule: string,
+          ctx: Record<string, unknown>
+        ) => Record<string, unknown>;
+      };
+    };
+    w.VektorisBridge?.setPlan?.(currentPlanId);
+    const result = w.VektorisBridge?.evaluateGate?.(bridgeGateRule, {
+      surface: bridgeContextLabel,
+      timestamp: new Date().toISOString(),
+    }) ?? {
+      allowed: false,
+      plan: currentPlanId,
+      rule: bridgeGateRule,
+      reason: "Bridge script initializing",
+    };
+    setBridgeEvalOutput(JSON.stringify(result, null, 2));
+  }
+
+  async function handleBridgeEmitEvent() {
+    if (typeof window === "undefined") return;
+    setBridgeSendingEvent(true);
+    try {
+      const w = window as unknown as {
+        VektorisBridge?: {
+          setPlan?: (p: string) => void;
+          trackEvent?: (payload: Record<string, unknown>) => Promise<unknown>;
+        };
+      };
+      w.VektorisBridge?.setPlan?.(currentPlanId);
+      const res = await w.VektorisBridge?.trackEvent?.({
+        provider: "OpenAI",
+        model: "gpt-4o",
+        inputTokens: 900,
+        outputTokens: 350,
+        latencyMs: 520,
+      });
+      setBridgeEvalOutput(JSON.stringify(res, null, 2));
+      await loadLogs();
+    } finally {
+      setBridgeSendingEvent(false);
+    }
   }
 
   async function handleCreateKey(e: React.FormEvent) {
@@ -496,7 +620,7 @@ export default function VektorisDashboard() {
     e.preventDefault();
     if (!activePlan.canAccessWebhooks) {
       setLockedNotice(
-        `Webhook rules require Done-With-You Setup. Upgrade your plan to create alert webhooks.`
+        `Webhook rules require Enterprise Grid ($89/mo). Upgrade your plan to create alert webhooks.`
       );
       return;
     }
@@ -1036,10 +1160,35 @@ export default function VektorisDashboard() {
     return curlSnippet;
   }, [sdkLang, origin, activeIngestKey, curlSnippet]);
 
+  const embeddedBridgeSnippet = `<script
+  src="${origin}/embed/vektoris-bridge.js"
+  data-plan="${currentPlanId}"
+  data-key="${activeIngestKey}"
+  data-endpoint="${origin}"
+></script>
+<script>
+  const gate = window.VektorisBridge.evaluateGate("logicBridge", { feature: "ai_widget" });
+  if (gate.allowed) {
+    window.VektorisBridge.trackEvent({
+      provider: "OpenAI",
+      model: "gpt-4o",
+      inputTokens: 800,
+      outputTokens: 300,
+      latencyMs: 490,
+    });
+  }
+</script>`;
+
   async function handleCopySnippet() {
     await navigator.clipboard.writeText(activeSdkCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function handleCopyBridgeSnippet() {
+    await navigator.clipboard.writeText(embeddedBridgeSnippet);
+    setBridgeCopied(true);
+    setTimeout(() => setBridgeCopied(false), 2000);
   }
 
   function handleDownloadSdkFile() {
@@ -1089,7 +1238,7 @@ export default function VektorisDashboard() {
   function handleExportExecutiveReport() {
     if (!activePlan.canExportReport) {
       setLockedNotice(
-        `Executive Report (.md) export is unlocked on Guardrail Pro and Done-With-You Setup.`
+        `Executive Report (.md) export is unlocked on Growth Ops Bundle ($39/mo) and Enterprise Grid ($89/mo).`
       );
       return;
     }
@@ -1204,19 +1353,20 @@ export default function VektorisDashboard() {
             <div className="inline-flex flex-wrap items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
                 <Sparkles className="w-3.5 h-3.5" />
-                VEKTORIS • PLAN-GATED AI &amp; DATA PLATFORM
+                VEKTORIS • PLAN-GATED AI, DATA &amp; LOGIC BRIDGE
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/35 text-purple-300 text-xs font-semibold">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Active Plan: {activePlan.name} ({activePlan.price})
+                Active Plan: {activePlan.name} ({activePlan.price}
+                {activePlan.cadence})
               </span>
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
               Vektoris Command &amp; Analytics Platform
             </h1>
             <p className="text-slate-400 text-sm mt-1">
-              Full product overview, plan-based feature access, LLM spend/latency
-              observability, and automated data hygiene.
+              Full product overview, separate budget-friendly plans, Embedded Logic
+              Bridge, LLM observability, and automated data hygiene.
             </p>
           </div>
 
@@ -1240,10 +1390,16 @@ export default function VektorisDashboard() {
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "analytics"
                     ? "bg-sky-400 text-slate-950"
-                    : "text-slate-300 hover:text-white"
+                    : activePlan.canAccessAnalytics
+                    ? "text-slate-300 hover:text-white"
+                    : "text-slate-500 hover:text-slate-300"
                 }`}
               >
-                <BarChart3 className="w-3.5 h-3.5" />
+                {activePlan.canAccessAnalytics ? (
+                  <BarChart3 className="w-3.5 h-3.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                )}
                 Data Analytics
               </button>
               <button
@@ -1266,6 +1422,24 @@ export default function VektorisDashboard() {
               </button>
               <button
                 type="button"
+                onClick={() => handleNavigateSector("bridge")}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  activeSector === "bridge"
+                    ? "bg-indigo-400 text-slate-950"
+                    : activePlan.canAccessBridge
+                    ? "text-slate-300 hover:text-white"
+                    : "text-slate-500 hover:text-slate-300"
+                }`}
+              >
+                {activePlan.canAccessBridge ? (
+                  <Plug className="w-3.5 h-3.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                Logic Bridge
+              </button>
+              <button
+                type="button"
                 onClick={() => handleNavigateSector("vault")}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeSector === "vault"
@@ -1274,7 +1448,8 @@ export default function VektorisDashboard() {
                 }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                Key Vault ({apiKeys.length}/{activePlan.maxKeys === 999 ? "∞" : activePlan.maxKeys})
+                Keys ({apiKeys.length}/
+                {activePlan.maxKeys === 999 ? "∞" : activePlan.maxKeys})
               </button>
               <button
                 type="button"
@@ -1345,10 +1520,10 @@ export default function VektorisDashboard() {
             </div>
             <button
               type="button"
-              onClick={() => handleSelectPlan("done-with-you")}
+              onClick={() => handleSelectPlan("enterprise-grid")}
               className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
             >
-              Unlock All Services
+              Unlock Enterprise Grid ($89/mo)
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1359,18 +1534,20 @@ export default function VektorisDashboard() {
             <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               <div className="lg:col-span-7 space-y-4">
                 <span className="inline-block text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  What Vektoris Does
+                  Built for Every Business — Solo to Enterprise
                 </span>
                 <h2 className="text-3xl md:text-4xl font-bold text-white leading-tight">
-                  Stop surprise AI bills, slow endpoints, and messy spreadsheets.
+                  Separate plans for separate needs. One unified logic &amp; ops engine.
                 </h2>
                 <p className="text-sm md:text-base text-slate-300 leading-relaxed">
-                  Vektoris is an operations and observability platform built for teams
-                  shipping AI features and businesses working with raw CSV/JSON data.
-                  Instead of flying blind across provider dashboards or hand-fixing broken
-                  spreadsheets, Vektoris gives you real-time cost and latency tracking,
-                  automated data cleaning, statistical anomaly detection, API key
-                  governance, and alert webhooks—all unlocked by plan.
+                  Small shops shouldn&rsquo;t overpay for enterprise alert webhooks, and
+                  AI teams shouldn&rsquo;t be forced into bloated bundles. Vektoris lets
+                  you start at <strong className="text-white">$9/mo</strong> for CSV &amp;
+                  data hygiene, <strong className="text-white">$19/mo</strong> for AI
+                  telemetry + the <strong className="text-white">Embedded Logic Bridge</strong>,{" "}
+                  <strong className="text-white">$39/mo</strong> for Growth Ops, or{" "}
+                  <strong className="text-white">$89/mo</strong> for full Enterprise Grid
+                  with automated webhooks.
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
@@ -1383,10 +1560,10 @@ export default function VektorisDashboard() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleSelectPlan("done-with-you", true)}
+                    onClick={() => handleSelectPlan("enterprise-grid", true)}
                     className="inline-flex items-center gap-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-white font-semibold px-5 py-3 text-xs sm:text-sm transition cursor-pointer"
                   >
-                    Preview Full Unlocked Suite
+                    Preview Full Enterprise Grid
                   </button>
                 </div>
               </div>
@@ -1394,7 +1571,7 @@ export default function VektorisDashboard() {
               <div className="lg:col-span-5 bg-slate-950 border border-slate-800 rounded-2xl p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-purple-300">
-                    PLAN ACCESS MATRIX
+                    LIVE ENTITLEMENT STATUS
                   </span>
                   <span className="text-xs font-mono text-emerald-400">
                     {activePlan.name}
@@ -1403,10 +1580,18 @@ export default function VektorisDashboard() {
                 <div className="space-y-2.5 text-xs">
                   <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
                     <span className="text-slate-300">5-Stage Data &amp; CSV Cleaning</span>
-                    <span className="text-emerald-400 font-semibold">Included</span>
+                    <span
+                      className={
+                        activePlan.canAccessAnalytics
+                          ? "text-emerald-400 font-semibold"
+                          : "text-amber-400 font-semibold"
+                      }
+                    >
+                      {activePlan.canAccessAnalytics ? "Unlocked" : "Locked"}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
-                    <span className="text-slate-300">Live AI Telemetry &amp; FinOps Sim</span>
+                    <span className="text-slate-300">Live AI Telemetry</span>
                     <span
                       className={
                         activePlan.canAccessTelemetry
@@ -1414,11 +1599,23 @@ export default function VektorisDashboard() {
                           : "text-amber-400 font-semibold"
                       }
                     >
-                      {activePlan.canAccessTelemetry ? "Unlocked" : "Pro / DWY Only"}
+                      {activePlan.canAccessTelemetry ? "Unlocked" : "Locked"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
-                    <span className="text-slate-300">Departmental API Key Quota</span>
+                    <span className="text-slate-300">Embedded Logic Bridge</span>
+                    <span
+                      className={
+                        activePlan.canAccessBridge
+                          ? "text-emerald-400 font-semibold"
+                          : "text-amber-400 font-semibold"
+                      }
+                    >
+                      {activePlan.canAccessBridge ? "Unlocked" : "Locked"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2 border-b border-slate-800/80">
+                    <span className="text-slate-300">API Key Quota</span>
                     <span className="text-sky-300 font-mono">
                       {activePlan.maxKeys === 999
                         ? "Unlimited"
@@ -1434,7 +1631,7 @@ export default function VektorisDashboard() {
                           : "text-amber-400 font-semibold"
                       }
                     >
-                      {activePlan.canAccessWebhooks ? "Unlocked" : "DWY Plan Only"}
+                      {activePlan.canAccessWebhooks ? "Unlocked" : "Enterprise Only"}
                     </span>
                   </div>
                 </div>
@@ -1454,25 +1651,9 @@ export default function VektorisDashboard() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <Activity className="w-5 h-5 text-emerald-400" />
-                    <span className="text-[11px] font-mono text-emerald-400">
-                      Guardrail Pro+
-                    </span>
-                  </div>
-                  <h3 className="text-base font-semibold text-white">
-                    Live LLM Telemetry
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Track spend per request, input/output tokens, P50/P95 latency, model
-                    leaderboards, and OpenAI / Anthropic / Google cost share.
-                  </p>
-                </div>
-
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
-                  <div className="flex items-center justify-between">
                     <BarChart3 className="w-5 h-5 text-sky-400" />
                     <span className="text-[11px] font-mono text-sky-400">
-                      All Plans
+                      CSV Solo / Growth / Ent
                     </span>
                   </div>
                   <h3 className="text-base font-semibold text-white">
@@ -1486,18 +1667,34 @@ export default function VektorisDashboard() {
 
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <KeyRound className="w-5 h-5 text-amber-400" />
-                    <span className="text-[11px] font-mono text-amber-300">
-                      Quota by Plan
+                    <Activity className="w-5 h-5 text-emerald-400" />
+                    <span className="text-[11px] font-mono text-emerald-400">
+                      AI Pulse+
                     </span>
                   </div>
                   <h3 className="text-base font-semibold text-white">
-                    API Key Vault
+                    Live LLM Telemetry
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Issue, activate, or revoke departmental{" "}
-                    <code className="text-emerald-300">vk_live_...</code> ingestion
-                    keys with limits enforced directly by your active plan tier.
+                    Track spend per request, input/output tokens, P50/P95 latency, model
+                    leaderboards, and OpenAI / Anthropic / Google cost share.
+                  </p>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Plug className="w-5 h-5 text-indigo-400" />
+                    <span className="text-[11px] font-mono text-indigo-300">
+                      AI Pulse+
+                    </span>
+                  </div>
+                  <h3 className="text-base font-semibold text-white">
+                    Embedded Logic Bridge
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Drop <code className="text-indigo-300">/embed/vektoris-bridge.js</code>{" "}
+                    on external sites or apps to check plan entitlements and stream
+                    telemetry remotely.
                   </p>
                 </div>
 
@@ -1505,7 +1702,7 @@ export default function VektorisDashboard() {
                   <div className="flex items-center justify-between">
                     <BellRing className="w-5 h-5 text-rose-400" />
                     <span className="text-[11px] font-mono text-rose-300">
-                      DWY Plan
+                      Enterprise Grid
                     </span>
                   </div>
                   <h3 className="text-base font-semibold text-white">
@@ -1547,18 +1744,18 @@ export default function VektorisDashboard() {
             <section className="space-y-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  Plans &amp; Feature Gating
+                  Separate &amp; Reasonable Plans
                 </span>
                 <h2 className="text-2xl font-bold text-white">
-                  Pick a Plan — Services Unlock Based on Your Tier
+                  Choose Your Plan — Services Unlock Based on Your Tier
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                  Click any plan below to switch your active tier live and test which
-                  tools and exports are unlocked or restricted.
+                  Switch between plans live to see which modules, exports, key limits, and
+                  Bridge gates unlock.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
                 {PLANS.map((plan) => {
                   const isCurrent = plan.id === currentPlanId;
                   return (
@@ -1572,16 +1769,17 @@ export default function VektorisDashboard() {
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2.5 py-0.5 rounded-full">
+                          <span className="text-[11px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2.5 py-0.5 rounded-full">
                             {plan.tag}
                           </span>
                           {isCurrent && (
-                            <span className="text-xs font-mono text-emerald-400">
+                            <span className="text-[11px] font-mono text-emerald-400">
                               ACTIVE
                             </span>
                           )}
                         </div>
-                        <h3 className="text-xl font-bold text-white">{plan.name}</h3>
+                        <h3 className="text-lg font-bold text-white">{plan.name}</h3>
+                        <p className="text-[11px] text-sky-300">{plan.audience}</p>
                         <div className="flex items-baseline gap-1.5">
                           <span className="text-3xl font-bold text-white font-mono">
                             {plan.price}
@@ -1629,6 +1827,121 @@ export default function VektorisDashboard() {
                     </div>
                   );
                 })}
+              </div>
+            </section>
+          </div>
+        ) : activeSector === "bridge" ? (
+          <div className="space-y-6">
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-white">
+                    Live Bridge Gate Tester
+                  </h2>
+                  <Plug className="w-4 h-4 text-indigo-400" />
+                </div>
+                <p className="text-xs text-slate-400">
+                  Test how <code className="text-indigo-300">window.VektorisBridge</code>{" "}
+                  enforces feature access for{" "}
+                  <span className="text-emerald-300 font-semibold">
+                    {activePlan.name}
+                  </span>
+                  .
+                </p>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Capability / Gate Rule
+                  </label>
+                  <select
+                    value={bridgeGateRule}
+                    onChange={(e) =>
+                      setBridgeGateRule(
+                        e.target.value as
+                          | "telemetry"
+                          | "csvCleaner"
+                          | "logicBridge"
+                          | "webhooks"
+                      )
+                    }
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="logicBridge">logicBridge (Embed SDK)</option>
+                    <option value="telemetry">telemetry (Live AI Metrics)</option>
+                    <option value="csvCleaner">csvCleaner (Data Hygiene)</option>
+                    <option value="webhooks">webhooks (Alert Webhooks)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    External Surface / Context Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={bridgeContextLabel}
+                    onChange={(e) => setBridgeContextLabel(e.target.value)}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEvaluateBridgeGate}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-semibold py-2.5 px-3 text-xs transition cursor-pointer"
+                  >
+                    Evaluate Bridge Gate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBridgeEmitEvent}
+                    disabled={bridgeSendingEvent}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold py-2.5 px-3 text-xs transition cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {bridgeSendingEvent ? "Sending..." : "Emit Event"}
+                  </button>
+                </div>
+
+                <pre className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] text-indigo-200 overflow-x-auto">
+                  {bridgeEvalOutput}
+                </pre>
+              </div>
+
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-semibold text-white">
+                      Drop-In Embedded Logic Bridge Snippet
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Paste into any HTML, Next.js, or external web app to bridge plan gates
+                      and telemetry ingestion.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyBridgeSnippet}
+                    className="inline-flex items-center gap-1.5 text-xs bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                  >
+                    {bridgeCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy Bridge Tag
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <pre className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-emerald-300 overflow-x-auto leading-relaxed">
+                  {embeddedBridgeSnippet}
+                </pre>
               </div>
             </section>
           </div>
@@ -2004,7 +2317,7 @@ export default function VektorisDashboard() {
                     onClick={() => {
                       if (!activePlan.canAccessTelemetry) {
                         setLockedNotice(
-                          `Live Telemetry stream source requires Guardrail Pro or Done-With-You Setup.`
+                          `Live Telemetry stream source requires AI Pulse ($19/mo), Growth Ops ($39/mo), or Enterprise Grid ($89/mo).`
                         );
                         return;
                       }
@@ -2385,16 +2698,16 @@ export default function VektorisDashboard() {
                   <Lock className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
                     <strong>FinOps 90-Day Burn Simulator</strong> is locked on{" "}
-                    {activePlan.name}. Upgrade to Guardrail Pro or Done-With-You Setup to
-                    simulate model routing savings.
+                    {activePlan.name}. Switch to Growth Ops Bundle ($39/mo) or Enterprise
+                    Grid ($89/mo) to simulate model routing savings.
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleSelectPlan("guardrail", false)}
+                  onClick={() => handleSelectPlan("growth-ops", false)}
                   className="shrink-0 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
                 >
-                  Upgrade to Guardrail Pro
+                  Switch to Growth Ops ($39/mo)
                 </button>
               </section>
             )}
