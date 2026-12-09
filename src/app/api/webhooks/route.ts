@@ -1,74 +1,90 @@
-import { NextResponse } from "next/server";
-import {
-  evaluateAndDispatchWebhooks,
-  webhookEvents,
-  WebhookRule,
-  webhookRules,
-} from "@/lib/webhookStore";
+﻿import { NextRequest, NextResponse } from "next/server";
+import { getStore, saveStore, WebhookRule } from "@/lib/vektorisStore";
 
 export async function GET() {
-  return NextResponse.json({ rules: webhookRules, events: webhookEvents });
+  const store = await getStore();
+  return NextResponse.json({
+    rules: store.webhookRules,
+    events: store.webhookEvents,
+  });
 }
 
-export async function POST(req: Request) {
-  let body: {
-    action?: "create" | "test";
-    name?: string;
-    targetUrl?: string;
-    triggerType?: WebhookRule["triggerType"];
-    thresholdValue?: number;
-  };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
-  }
+export async function POST(req: NextRequest) {
+  const body = await req.json();
+  const action = String(body.action ?? "create");
+  const store = await getStore();
 
-  if (body.action === "test") {
-    await evaluateAndDispatchWebhooks({
-      provider: "Anthropic",
-      model: "claude-3-5-sonnet",
-      latencyMs: 1420,
-      costUsd: 0.035,
-      cumulativeSpendUsd: 1.25,
+  if (action === "test") {
+    const activeRules = store.webhookRules.filter((r) => r.active);
+    for (const rule of activeRules) {
+      let deliveryStatus: "dispatched" | "failed" = "failed";
+      try {
+        const res = await fetch(rule.targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: "vektoris",
+            event: "live_verification_ping",
+            rule: rule.name,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+        deliveryStatus = res.ok ? "dispatched" : "failed";
+      } catch {
+        deliveryStatus = "failed";
+      }
+
+      store.webhookEvents = [
+        {
+          id: `wh_test_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          time: new Date().toLocaleTimeString(),
+          ruleName: rule.name,
+          triggerType: rule.triggerType,
+          summary: `Live HTTP POST verification ping to ${rule.targetUrl}`,
+          deliveryStatus,
+        },
+        ...store.webhookEvents,
+      ].slice(0, 100);
+    }
+
+    await saveStore(store);
+    return NextResponse.json({
+      rules: store.webhookRules,
+      events: store.webhookEvents,
     });
-    return NextResponse.json({ ok: true, rules: webhookRules, events: webhookEvents });
   }
 
-  const newRule: WebhookRule = {
-    id: `wh-${Date.now()}`,
-    name: String(body.name || "Enterprise Anomaly Alert").trim(),
-    targetUrl: String(
-      body.targetUrl || "https://hooks.slack.com/services/T000/B000/VEKTORIS_DEMO"
-    ).trim(),
-    triggerType:
-      body.triggerType === "spend_cap" || body.triggerType === "any_anomaly"
-        ? body.triggerType
-        : "latency_sla",
-    thresholdValue: Math.max(0.01, Number(body.thresholdValue) || 700),
+  const rule: WebhookRule = {
+    id: `wh_${Date.now()}`,
+    name: String(body.name ?? "Alert Rule").trim(),
+    targetUrl: String(body.targetUrl ?? "").trim(),
+    triggerType: (body.triggerType ?? "latency_sla") as WebhookRule["triggerType"],
+    thresholdValue: Number(body.thresholdValue) || 500,
     active: true,
   };
 
-  webhookRules.unshift(newRule);
-  return NextResponse.json(
-    { ok: true, rule: newRule, rules: webhookRules, events: webhookEvents },
-    { status: 201 }
-  );
+  store.webhookRules = [rule, ...store.webhookRules];
+  await saveStore(store);
+
+  return NextResponse.json({
+    rules: store.webhookRules,
+    events: store.webhookEvents,
+  });
 }
 
-export async function PATCH(req: Request) {
-  let body: { id?: string; active?: boolean };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
-  }
+export async function PATCH(req: NextRequest) {
+  const body = await req.json();
+  const id = String(body.id ?? "");
+  const active = Boolean(body.active);
 
-  const target = webhookRules.find((r) => r.id === body.id);
-  if (!target) {
-    return NextResponse.json({ ok: false, error: "Rule not found" }, { status: 404 });
-  }
+  const store = await getStore();
+  store.webhookRules = store.webhookRules.map((r) =>
+    r.id === id ? { ...r, active } : r
+  );
+  await saveStore(store);
 
-  target.active = Boolean(body.active);
-  return NextResponse.json({ ok: true, rules: webhookRules, events: webhookEvents });
+  return NextResponse.json({
+    rules: store.webhookRules,
+    events: store.webhookEvents,
+  });
 }

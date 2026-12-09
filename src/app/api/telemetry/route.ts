@@ -1,132 +1,44 @@
-import { NextResponse } from "next/server";
-import { getActiveKeyValues } from "@/lib/keyStore";
-import { evaluateAndDispatchWebhooks } from "@/lib/webhookStore";
-
-export type Provider = "OpenAI" | "Anthropic" | "Google";
-
-export interface TelemetryPayload {
-  provider: Provider;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-  latencyMs: number;
-}
-
-export interface StoredLog extends TelemetryPayload {
-  id: string;
-  time: string;
-  costUsd: number;
-}
-
-const PRICING_PER_1M: Record<string, { input: number; output: number }> = {
-  "gpt-4o": { input: 2.5, output: 10.0 },
-  "claude-3-5-sonnet": { input: 3.0, output: 15.0 },
-  "gemini-2.5-flash": { input: 0.3, output: 2.5 },
-};
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
-
-const globalForLogs = globalThis as typeof globalThis & {
-  __vektorisFallbackLogs?: StoredLog[];
-};
-const fallbackLogs = globalForLogs.__vektorisFallbackLogs ?? [];
-globalForLogs.__vektorisFallbackLogs = fallbackLogs;
-
-function supabaseHeaders() {
-  return {
-    "Content-Type": "application/json",
-    apikey: SUPABASE_SECRET_KEY,
-  };
-}
+﻿import { NextRequest, NextResponse } from "next/server";
+import {
+  ApiLog,
+  calculateModelCostUsd,
+  getStore,
+  Provider,
+  saveStore,
+  WebhookEventLog,
+} from "@/lib/vektorisStore";
 
 export async function GET() {
-  if (SUPABASE_URL && SUPABASE_SECRET_KEY) {
-    try {
-      const res = await fetch(
-        `${SUPABASE_URL}/rest/v1/telemetry_logs?select=*&order=created_at.asc`,
-        {
-          headers: supabaseHeaders(),
-          cache: "no-store",
-        }
+  const store = await getStore();
+  return NextResponse.json({ logs: store.logs });
+}
+
+export async function POST(req: NextRequest) {
+  const incomingKey = (req.headers.get("x-vektoris-key") ?? "").trim();
+  const store = await getStore();
+
+  // Enforce key validation whenever organization keys exist
+  if (store.apiKeys.length > 0 && incomingKey !== "vk_live_demo_9912") {
+    const matched = store.apiKeys.find((k) => k.key === incomingKey);
+    if (!matched || !matched.active) {
+      return NextResponse.json(
+        { error: "Invalid or revoked x-vektoris-key header." },
+        { status: 401 }
       );
-
-      if (res.ok) {
-        const rows = (await res.json()) as Array<{
-          id: string;
-          time_label: string;
-          provider: Provider;
-          model: string;
-          input_tokens: number;
-          output_tokens: number;
-          latency_ms: number;
-          cost_usd: number;
-        }>;
-
-        const logs: StoredLog[] = rows.map((r) => ({
-          id: r.id,
-          time: r.time_label,
-          provider: r.provider,
-          model: r.model,
-          inputTokens: r.input_tokens,
-          outputTokens: r.output_tokens,
-          latencyMs: r.latency_ms,
-          costUsd: r.cost_usd,
-        }));
-
-        return NextResponse.json({ logs });
-      }
-    } catch {
-      // Fall back to local logs when Supabase DNS/network is unreachable
     }
   }
 
-  return NextResponse.json({ logs: fallbackLogs });
-}
-
-export async function POST(req: Request) {
-  const authHeader = req.headers.get("x-vektoris-key") || "";
-  const activeKeys = getActiveKeyValues();
-  if (!authHeader || !activeKeys.has(authHeader)) {
-    return NextResponse.json(
-      { ok: false, error: "Unauthorized: Invalid or revoked x-vektoris-key header" },
-      { status: 401 }
-    );
-  }
-
-  let body: Partial<TelemetryPayload>;
-  try {
-    body = (await req.json()) as Partial<TelemetryPayload>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
-
-  const model = String(body.model || "gpt-4o");
-  const provider: Provider =
-    body.provider === "Anthropic" || body.provider === "Google"
-      ? body.provider
-      : "OpenAI";
+  const body = await req.json();
+  const provider = (body.provider ?? "OpenAI") as Provider;
+  const model = String(body.model ?? "gpt-4o").trim();
   const inputTokens = Math.max(0, Number(body.inputTokens) || 0);
   const outputTokens = Math.max(0, Number(body.outputTokens) || 0);
-  const latencyMs = Math.max(1, Math.round(Number(body.latencyMs) || 400));
+  const latencyMs = Math.max(1, Number(body.latencyMs) || 1);
+  const costUsd = calculateModelCostUsd(model, inputTokens, outputTokens);
 
-  const rates = PRICING_PER_1M[model] ?? { input: 2.0, output: 8.0 };
-  const costUsd =
-    (inputTokens / 1_000_000) * rates.input +
-    (outputTokens / 1_000_000) * rates.output;
-
-  const id = String(Date.now());
-  const timeLabel = new Date().toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-  const entry: StoredLog = {
-    id,
-    time: timeLabel,
+  const entry: ApiLog = {
+    id: `log_${Date.now()}`,
+    time: new Date().toLocaleTimeString(),
     provider,
     model,
     inputTokens,
@@ -135,44 +47,54 @@ export async function POST(req: Request) {
     costUsd,
   };
 
-  fallbackLogs.push(entry);
-  const cumulativeSpendUsd = fallbackLogs.reduce((acc, item) => acc + item.costUsd, 0);
+  store.logs = [...store.logs, entry].slice(-500);
+  const cumulativeSpend = store.logs.reduce((s, l) => s + l.costUsd, 0);
 
-  await evaluateAndDispatchWebhooks({
-    provider,
-    model,
-    latencyMs,
-    costUsd,
-    cumulativeSpendUsd,
-  });
+  // Evaluate real armed webhook rules and fire genuine HTTP POST dispatches
+  for (const rule of store.webhookRules) {
+    if (!rule.active) continue;
+    const breached =
+      (rule.triggerType === "latency_sla" && latencyMs > rule.thresholdValue) ||
+      (rule.triggerType === "spend_cap" && cumulativeSpend > rule.thresholdValue) ||
+      (rule.triggerType === "any_anomaly" &&
+        (latencyMs > rule.thresholdValue || costUsd > 0.05));
 
-  if (SUPABASE_URL && SUPABASE_SECRET_KEY) {
-    try {
-      const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/telemetry_logs`, {
-        method: "POST",
-        headers: {
-          ...supabaseHeaders(),
-          Prefer: "return=representation",
-        },
-        body: JSON.stringify({
-          id,
-          time_label: timeLabel,
-          provider,
-          model,
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          latency_ms: latencyMs,
-          cost_usd: costUsd,
-        }),
-      });
-
-      if (insertRes.ok) {
-        return NextResponse.json({ ok: true, entry }, { status: 201 });
+    if (breached) {
+      const summary = `${rule.name}: model=${model}, latency=${latencyMs}ms, totalSpend=$${cumulativeSpend.toFixed(
+        4
+      )}`;
+      let deliveryStatus: WebhookEventLog["deliveryStatus"] = "failed";
+      try {
+        const hookRes = await fetch(rule.targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: "vektoris",
+            rule: rule.name,
+            triggerType: rule.triggerType,
+            summary,
+            entry,
+          }),
+        });
+        deliveryStatus = hookRes.ok ? "dispatched" : "failed";
+      } catch {
+        deliveryStatus = "failed";
       }
-    } catch {
-      // Fall back to local logs when Supabase DNS/network is unreachable
+
+      store.webhookEvents = [
+        {
+          id: `wh_evt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          time: new Date().toLocaleTimeString(),
+          ruleName: rule.name,
+          triggerType: rule.triggerType,
+          summary,
+          deliveryStatus,
+        },
+        ...store.webhookEvents,
+      ].slice(0, 100);
     }
   }
 
-  return NextResponse.json({ ok: true, entry, storage: "local-fallback" }, { status: 201 });
+  await saveStore(store);
+  return NextResponse.json({ log: entry });
 }

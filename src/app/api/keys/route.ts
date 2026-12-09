@@ -1,56 +1,42 @@
-import { NextResponse } from "next/server";
-import { keyStore, OrgApiKey } from "@/lib/keyStore";
+﻿import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { getStore, OrgApiKey, saveStore } from "@/lib/vektorisStore";
 
 export async function GET() {
-  return NextResponse.json({ keys: keyStore });
+  const store = await getStore();
+  return NextResponse.json({ keys: store.apiKeys });
 }
 
-export async function POST(req: Request) {
-  let body: { label?: string; department?: string };
-  try {
-    body = (await req.json()) as { label?: string; department?: string };
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON body" },
-      { status: 400 }
-    );
-  }
+export async function POST(req: NextRequest) {
+  const body = await req.json();
+  const label = String(body.label ?? "Production Key").trim();
+  const department = String(body.department ?? "Engineering").trim();
 
-  const randomSuffix = `${Math.random().toString(36).slice(2, 7)}_${Date.now()
-    .toString()
-    .slice(-4)}`;
+  const generatedToken = `vk_live_${crypto.randomBytes(12).toString("hex")}`;
   const newKey: OrgApiKey = {
-    id: `key-${Date.now()}`,
-    label: String(body.label || "Team Service Key").trim(),
-    department: String(body.department || "Engineering").trim(),
-    key: `vk_live_${randomSuffix}`,
-    createdAt: new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
+    id: `key_${Date.now()}`,
+    label,
+    department,
+    key: generatedToken,
+    createdAt: new Date().toISOString(),
     active: true,
   };
 
-  keyStore.unshift(newKey);
-  return NextResponse.json({ ok: true, apiKey: newKey, keys: keyStore }, { status: 201 });
+  const store = await getStore();
+  store.apiKeys = [newKey, ...store.apiKeys];
+  await saveStore(store);
+
+  return NextResponse.json({ apiKey: newKey, keys: store.apiKeys });
 }
 
-export async function PATCH(req: Request) {
-  let body: { id?: string; active?: boolean };
-  try {
-    body = (await req.json()) as { id?: string; active?: boolean };
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON body" },
-      { status: 400 }
-    );
-  }
+export async function PATCH(req: NextRequest) {
+  const body = await req.json();
+  const id = String(body.id ?? "");
+  const active = Boolean(body.active);
 
-  const target = keyStore.find((k) => k.id === body.id);
-  if (!target) {
-    return NextResponse.json({ ok: false, error: "Key not found" }, { status: 404 });
-  }
+  const store = await getStore();
+  store.apiKeys = store.apiKeys.map((k) => (k.id === id ? { ...k, active } : k));
+  await saveStore(store);
 
-  target.active = Boolean(body.active);
-  return NextResponse.json({ ok: true, keys: keyStore });
+  return NextResponse.json({ keys: store.apiKeys });
 }

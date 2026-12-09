@@ -20,6 +20,33 @@ export interface ApiLog {
   costUsd: number;
 }
 
+export interface OrgApiKey {
+  id: string;
+  label: string;
+  department: string;
+  key: string;
+  createdAt: string;
+  active: boolean;
+}
+
+export interface WebhookRule {
+  id: string;
+  name: string;
+  targetUrl: string;
+  triggerType: "spend_cap" | "latency_sla" | "any_anomaly";
+  thresholdValue: number;
+  active: boolean;
+}
+
+export interface WebhookEventLog {
+  id: string;
+  time: string;
+  ruleName: string;
+  triggerType: string;
+  summary: string;
+  deliveryStatus: "dispatched" | "failed";
+}
+
 export interface VectorDocRecord {
   id: string;
   title: string;
@@ -49,29 +76,47 @@ export interface VektorisDbState {
   logs: ApiLog[];
   vectors: VectorDocRecord[];
   streamEvents: StreamEventRecord[];
+  apiKeys: OrgApiKey[];
+  webhookRules: WebhookRule[];
+  webhookEvents: WebhookEventLog[];
 }
 
 const DATA_FILE = path.join(process.cwd(), ".vektoris-runtime-db.json");
 
+const EMPTY_STATE: VektorisDbState = {
+  logs: [],
+  vectors: [],
+  streamEvents: [],
+  apiKeys: [],
+  webhookRules: [],
+  webhookEvents: [],
+};
+
 let memoryState: VektorisDbState | null = null;
+
+function normalizeState(raw?: Partial<VektorisDbState> | null): VektorisDbState {
+  return {
+    logs: Array.isArray(raw?.logs) ? raw!.logs : [],
+    vectors: Array.isArray(raw?.vectors) ? raw!.vectors : [],
+    streamEvents: Array.isArray(raw?.streamEvents) ? raw!.streamEvents : [],
+    apiKeys: Array.isArray(raw?.apiKeys) ? raw!.apiKeys : [],
+    webhookRules: Array.isArray(raw?.webhookRules) ? raw!.webhookRules : [],
+    webhookEvents: Array.isArray(raw?.webhookEvents) ? raw!.webhookEvents : [],
+  };
+}
 
 function readDiskState(): VektorisDbState {
   if (memoryState) return memoryState;
   try {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, "utf-8");
-      const parsed = JSON.parse(raw) as Partial<VektorisDbState>;
-      memoryState = {
-        logs: Array.isArray(parsed.logs) ? parsed.logs : [],
-        vectors: Array.isArray(parsed.vectors) ? parsed.vectors : [],
-        streamEvents: Array.isArray(parsed.streamEvents) ? parsed.streamEvents : [],
-      };
+      memoryState = normalizeState(JSON.parse(raw));
       return memoryState;
     }
   } catch {
-    // Fallback to clean empty state on read-only serverless filesystems
+    // Read-only serverless filesystem fallback
   }
-  memoryState = { logs: [], vectors: [], streamEvents: [] };
+  memoryState = { ...EMPTY_STATE };
   return memoryState;
 }
 
@@ -80,13 +125,18 @@ function writeDiskState(state: VektorisDbState): void {
   try {
     fs.writeFileSync(DATA_FILE, JSON.stringify(state, null, 2), "utf-8");
   } catch {
-    // Ignore on read-only serverless environments; memoryState remains active
+    // Non-blocking on read-only serverless filesystems
   }
 }
 
-async function syncFromSupabaseIfConfigured(
-  local: VektorisDbState
-): Promise<VektorisDbState> {
+export function isSupabaseConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+  );
+}
+
+export async function getStore(): Promise<VektorisDbState> {
+  const local = readDiskState();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return local;
@@ -103,28 +153,27 @@ async function syncFromSupabaseIfConfigured(
       }
     );
     if (!res.ok) return local;
-    const rows = (await res.json()) as Array<{ payload?: VektorisDbState }>;
+    const rows = (await res.json()) as Array<{ payload?: Partial<VektorisDbState> }>;
     if (rows?.[0]?.payload) {
-      memoryState = {
-        logs: rows[0].payload.logs ?? local.logs,
-        vectors: rows[0].payload.vectors ?? local.vectors,
-        streamEvents: rows[0].payload.streamEvents ?? local.streamEvents,
-      };
+      memoryState = normalizeState(rows[0].payload);
       return memoryState;
     }
   } catch {
-    // Keep local state if Supabase table not yet created
+    // Keep local state if network hiccups
   }
   return local;
 }
 
-async function persistToSupabaseIfConfigured(state: VektorisDbState): Promise<void> {
+export async function saveStore(next: VektorisDbState): Promise<boolean> {
+  const normalized = normalizeState(next);
+  writeDiskState(normalized);
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return;
+  if (!url || !key) return false;
 
   try {
-    await fetch(`${url}/rest/v1/vektoris_kv_state`, {
+    const res = await fetch(`${url}/rest/v1/vektoris_kv_state`, {
       method: "POST",
       headers: {
         apikey: key,
@@ -134,31 +183,31 @@ async function persistToSupabaseIfConfigured(state: VektorisDbState): Promise<vo
       },
       body: JSON.stringify({
         id: "primary",
-        payload: state,
+        payload: normalized,
         updated_at: new Date().toISOString(),
       }),
     });
+    return res.ok;
   } catch {
-    // Non-blocking persistence
+    return false;
   }
 }
 
-export async function getStore(): Promise<VektorisDbState> {
-  const local = readDiskState();
-  return syncFromSupabaseIfConfigured(local);
+export function calculateModelCostUsd(
+  model: string,
+  inputTokens: number,
+  outputTokens: number
+): number {
+  // Published per-1M token pricing rates (USD)
+  const rates: Record<string, { inPerM: number; outPerM: number }> = {
+    "gpt-4o": { inPerM: 2.5, outPerM: 10.0 },
+    "claude-3-5-sonnet": { inPerM: 3.0, outPerM: 15.0 },
+    "gemini-2.5-flash": { inPerM: 0.15, outPerM: 0.6 },
+  };
+  const r = rates[model] ?? { inPerM: 1.0, outPerM: 3.0 };
+  return (inputTokens / 1_000_000) * r.inPerM + (outputTokens / 1_000_000) * r.outPerM;
 }
 
-export async function saveStore(next: VektorisDbState): Promise<void> {
-  writeDiskState(next);
-  await persistToSupabaseIfConfigured(next);
-}
-
-/**
- * Generates a real dense embedding vector:
- * 1) Uses OpenAI text-embedding-3-small if OPENAI_API_KEY is configured
- * 2) Uses Google Gemini text-embedding-004 if GEMINI_API_KEY is configured
- * 3) Falls back to a deterministic 128-D hashed character + token n-gram unit vector
- */
 export async function computeRealEmbedding(text: string): Promise<{
   embedding: number[];
   source: "openai" | "gemini" | "local-semantic-128d";
@@ -186,7 +235,7 @@ export async function computeRealEmbedding(text: string): Promise<{
         }
       }
     } catch {
-      // Fall through to Gemini / local semantic embedding
+      // Fall through
     }
   }
 
@@ -210,7 +259,7 @@ export async function computeRealEmbedding(text: string): Promise<{
         }
       }
     } catch {
-      // Fall through to local semantic embedding
+      // Fall through
     }
   }
 
@@ -258,10 +307,6 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return Number(Math.max(0, Math.min(1, dot / denom)).toFixed(4));
 }
 
-/**
- * True multi-touch attribution calculation grouped by B2B Account customer journey.
- * Allocates closed_won_arr across actual touchpoints recorded for each account.
- */
 export function computeMultiTouchAttribution(
   events: StreamEventRecord[],
   model: AttributionModel
@@ -315,7 +360,6 @@ export function computeMultiTouchAttribution(
       }
       for (let i = 0; i < n; i++) weights[i] /= sumW;
     } else {
-      // W-Shaped Multi-Touch: 30% First Touch, 30% Signup, 30% Demo/Close, 10% middle touches
       if (n === 1) {
         weights[0] = 1;
       } else if (n === 2) {
