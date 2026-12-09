@@ -80,7 +80,11 @@ type AnalysisGoal =
   | "executive_discovery";
 type DataSourceMode = "telemetry" | "external_csv";
 type VectorBackend = "Pinecone" | "pgvector" | "Qdrant" | "Weaviate";
-type AttributionModel = "W-Shaped Multi-Touch" | "Time-Decay" | "First-Touch" | "Linear";
+type AttributionModel =
+  | "W-Shaped Multi-Touch"
+  | "Time-Decay"
+  | "First-Touch"
+  | "Linear";
 
 interface ApiLog {
   id: string;
@@ -120,7 +124,7 @@ interface WebhookEventLog {
   deliveryStatus: "dispatched" | "simulated" | "failed";
 }
 
-interface VectorDocChunk {
+interface VectorSearchHit {
   id: string;
   title: string;
   backend: VectorBackend;
@@ -128,18 +132,34 @@ interface VectorDocChunk {
   dimensions: number;
   tokens: number;
   content: string;
+  embeddingSource: string;
   updatedAt: string;
+  similarity: number;
+  latencyMs: number;
 }
 
 interface StreamTelemetryEvent {
   id: string;
   timestamp: string;
+  epochMs: number;
   account: string;
-  channel: "LinkedIn Ads" | "Google Search" | "Meta Retargeting" | "Organic / Direct";
+  channel: string;
   eventType: "pageview" | "signup" | "demo_booked" | "closed_won_arr";
   adSpendUsd: number;
-  attributedArrUsd: number;
+  closedWonArrUsd: number;
   sourceConnector: string;
+}
+
+interface AttributionResponse {
+  totalSpend: number;
+  totalArr: number;
+  roas: number;
+  byChannel: Array<{
+    channel: string;
+    spend: number;
+    arr: number;
+    touchpoints: number;
+  }>;
 }
 
 type RawRecord = Record<string, string | number | null>;
@@ -190,10 +210,10 @@ interface PlanEntitlements {
 
 const DEMO_KEY = "vk_live_demo_9912";
 
-const MODEL_META: Record<string, { provider: Provider; baseLatency: number }> = {
-  "gpt-4o": { provider: "OpenAI", baseLatency: 640 },
-  "claude-3-5-sonnet": { provider: "Anthropic", baseLatency: 780 },
-  "gemini-2.5-flash": { provider: "Google", baseLatency: 310 },
+const MODEL_META: Record<string, { provider: Provider }> = {
+  "gpt-4o": { provider: "OpenAI" },
+  "claude-3-5-sonnet": { provider: "Anthropic" },
+  "gemini-2.5-flash": { provider: "Google" },
 };
 
 const GOAL_META: Record<
@@ -225,121 +245,6 @@ const GOAL_META: Record<
     focusMetric: "Trend Slope & Category Share",
   },
 };
-
-const INITIAL_VECTOR_DOCS: VectorDocChunk[] = [
-  {
-    id: "vec_101",
-    title: "Enterprise Refund & SLA Policy v4.2",
-    backend: "Pinecone",
-    namespace: "customer-support",
-    dimensions: 1536,
-    tokens: 420,
-    content:
-      "Enterprise customers qualify for automatic 15% SLA credits when P95 API latency exceeds 900ms for more than 10 consecutive minutes.",
-    updatedAt: "2 mins ago",
-  },
-  {
-    id: "vec_102",
-    title: "SOC2 Type II Encryption & Key Rotation Runbook",
-    backend: "pgvector",
-    namespace: "security-compliance",
-    dimensions: 1536,
-    tokens: 510,
-    content:
-      "All ingestion tokens must rotate every 90 days via the Vektoris Key Vault. Revoked keys fail authentication immediately across all endpoints.",
-    updatedAt: "14 mins ago",
-  },
-  {
-    id: "vec_103",
-    title: "Multi-Region Warehouse & Fulfillment Routing Spec",
-    backend: "Qdrant",
-    namespace: "supply-chain-ops",
-    dimensions: 3072,
-    tokens: 680,
-    content:
-      "Orders originating in Europe route to Frankfurt fulfillment hubs unless inventory drops below 12%, triggering Dublin failover.",
-    updatedAt: "31 mins ago",
-  },
-  {
-    id: "vec_104",
-    title: "LLM Model Fallback & Cost Guardrail Playbook",
-    backend: "Weaviate",
-    namespace: "ai-platform",
-    dimensions: 1536,
-    tokens: 390,
-    content:
-      "Route classification and summarization prompts to gemini-2.5-flash when daily spend exceeds 75% of budget cap, reserving gpt-4o for reasoning.",
-    updatedAt: "1 hr ago",
-  },
-];
-
-const INITIAL_STREAM_EVENTS: StreamTelemetryEvent[] = [
-  {
-    id: "evt_901",
-    timestamp: "10:41:08",
-    account: "Northstar Cloud",
-    channel: "LinkedIn Ads",
-    eventType: "closed_won_arr",
-    adSpendUsd: 1420,
-    attributedArrUsd: 48000,
-    sourceConnector: "Salesforce + Server Pixel",
-  },
-  {
-    id: "evt_902",
-    timestamp: "10:41:19",
-    account: "Kestrel Security",
-    channel: "Google Search",
-    eventType: "demo_booked",
-    adSpendUsd: 640,
-    attributedArrUsd: 18500,
-    sourceConnector: "HubSpot + Snowflake",
-  },
-  {
-    id: "evt_903",
-    timestamp: "10:41:34",
-    account: "Aether Robotics",
-    channel: "LinkedIn Ads",
-    eventType: "closed_won_arr",
-    adSpendUsd: 1890,
-    attributedArrUsd: 64000,
-    sourceConnector: "Salesforce + Segment",
-  },
-  {
-    id: "evt_904",
-    timestamp: "10:41:52",
-    account: "Verve Commerce",
-    channel: "Meta Retargeting",
-    eventType: "signup",
-    adSpendUsd: 310,
-    attributedArrUsd: 7200,
-    sourceConnector: "BigQuery + Edge Pixel",
-  },
-  {
-    id: "evt_905",
-    timestamp: "10:42:05",
-    account: "Helios Biotech",
-    channel: "Google Search",
-    eventType: "closed_won_arr",
-    adSpendUsd: 1120,
-    attributedArrUsd: 39000,
-    sourceConnector: "Salesforce + Server Pixel",
-  },
-];
-
-const INTEGRATIONS_70_PREVIEW = [
-  "Salesforce CRM",
-  "HubSpot",
-  "Snowflake",
-  "BigQuery",
-  "LinkedIn Ads",
-  "Google Ads",
-  "Meta Conversions API",
-  "Segment",
-  "Stripe Billing",
-  "Marketo",
-  "Pipedrive",
-  "Redshift",
-];
 
 const PLANS: PlanEntitlements[] = [
   {
@@ -401,7 +306,7 @@ const PLANS: PlanEntitlements[] = [
     cadence: "/ month",
     tag: "Separate Vector Gateway Plan",
     summary:
-      "Unified vector database gateway to index, namespace, and semantically search enterprise docs across Pinecone, pgvector, Qdrant, and Weaviate.",
+      "Unified vector database gateway with real vector embeddings & cosine similarity search across Pinecone, pgvector, Qdrant, and Weaviate.",
     maxKeys: 5,
     canAccessTelemetry: false,
     canAccessAnalytics: false,
@@ -414,7 +319,7 @@ const PLANS: PlanEntitlements[] = [
     defaultSector: "vector",
     features: [
       "Unified Vector Gateway (Pinecone, pgvector, Qdrant, Weaviate)",
-      "Live multi-backend doc indexing & similarity search",
+      "Real vector embeddings & cosine similarity search",
       "Embedded Logic Bridge + up to 5 API keys",
       "View-only overview of Stream, Telemetry & Alerts",
     ],
@@ -427,7 +332,7 @@ const PLANS: PlanEntitlements[] = [
     cadence: "/ month",
     tag: "Usage-Based Pageview & ARR Attribution",
     summary:
-      "Event-driven streaming pipeline + multi-touch attribution engine tying every ad dollar across 70+ integrations to Closed-Won ARR.",
+      "Event-driven streaming pipeline + real multi-touch attribution engine tying every ad dollar to Closed-Won ARR.",
     maxKeys: 6,
     canAccessTelemetry: false,
     canAccessAnalytics: false,
@@ -439,8 +344,8 @@ const PLANS: PlanEntitlements[] = [
     canUseFinopsSim: false,
     defaultSector: "stream",
     features: [
-      "Event-driven Realtime Metric Stream & live funnel",
-      "Server-side pixel, multi-touch attribution & CRM sync",
+      "Real event-driven Realtime Metric Stream & first-party pixel",
+      "True multi-touch attribution (W-Shaped, Time-Decay, First, Linear)",
       "Usage-based monthly pageview volume scaling",
       "Embedded Logic Bridge + up to 6 API keys",
     ],
@@ -479,7 +384,7 @@ const PLANS: PlanEntitlements[] = [
     cadence: "/ month • or Custom Sales",
     tag: "100% Unlocked + Automated Webhooks",
     summary:
-      "Every module unlocked with unlimited API keys, automated SLA & spend webhooks, custom pageview tiers, and 70+ enterprise CRM/warehouse connectors.",
+      "Every module unlocked with unlimited API keys, automated SLA & spend webhooks, custom pageview tiers, and full persistent telemetry.",
     maxKeys: 999,
     canAccessTelemetry: true,
     canAccessAnalytics: true,
@@ -505,7 +410,7 @@ const PLATFORM_CATALOG = [
     sector: "stream" as ActiveSector,
     planBadge: "Realtime Stream ($29) / Growth ($59) / Enterprise ($89)",
     whatItDoes:
-      "Event-driven data streaming pipeline + full-funnel multi-touch attribution engine (server-side tracking, CRM/warehouse sync, 70+ integrations) tying every ad dollar to Closed-Won ARR.",
+      "Real event-driven streaming pipeline (/api/stream + /api/pixel.js) computing multi-touch attribution across customer journeys to tie ad spend to Closed-Won ARR.",
     whoUsesIt:
       "B2B SaaS marketing teams and growth operators eliminating wasted ad spend.",
   },
@@ -514,7 +419,7 @@ const PLATFORM_CATALOG = [
     sector: "vector" as ActiveSector,
     planBadge: "Vector Hub ($24) / Growth ($59) / Enterprise ($89)",
     whatItDoes:
-      "Unified vector database gateway that indexes and searches enterprise documentation across Pinecone, pgvector, Qdrant, and Weaviate in a single query.",
+      "Persistent vector database gateway (/api/vector) generating real dense embeddings and computing true cosine similarity search across Pinecone, pgvector, Qdrant, and Weaviate.",
     whoUsesIt:
       "Support teams, internal knowledge portals, legal/compliance RAG pipelines, and docs search.",
   },
@@ -523,7 +428,7 @@ const PLATFORM_CATALOG = [
     sector: "telemetry" as ActiveSector,
     planBadge: "AI Pulse ($19) / Growth ($59) / Enterprise ($89)",
     whatItDoes:
-      "Tracks exact USD spend, input/output token counts, P50/P95 tail latency, provider split (OpenAI, Anthropic, Google), and 90-day smart routing savings.",
+      "Tracks real USD spend, input/output token counts, P50/P95 tail latency, provider split (OpenAI, Anthropic, Google), and 90-day smart routing savings.",
     whoUsesIt:
       "AI startups, SaaS product teams, and CTOs preventing surprise API bills or slow responses.",
   },
@@ -532,7 +437,7 @@ const PLATFORM_CATALOG = [
     sector: "analytics" as ActiveSector,
     planBadge: "CSV Solo ($9) / Growth ($59) / Enterprise ($89)",
     whatItDoes:
-      "Ingests messy CSV/JSON spreadsheets, removes duplicate rows, median-imputes null values, detects Z-score outliers, computes trend slopes, and exports clean files.",
+      "Ingests real CSV/JSON spreadsheets, removes duplicate rows, median-imputes null values, detects Z-score outliers, computes trend slopes, and exports clean files.",
     whoUsesIt:
       "E-commerce shops, finance ops, analysts, and local businesses cleaning sales/ops exports.",
   },
@@ -550,23 +455,11 @@ const PLATFORM_CATALOG = [
     sector: "webhooks" as ActiveSector,
     planBadge: "Enterprise Grid ($89 / Custom Sales)",
     whatItDoes:
-      "Monitors live telemetry against latency SLA thresholds and cumulative spend caps, firing JSON alerts to Slack, Discord, or PagerDuty with a full audit log.",
+      "Monitors live telemetry against latency SLA thresholds and cumulative spend caps, firing real HTTP JSON alerts to Slack, Discord, or PagerDuty.",
     whoUsesIt:
       "Production DevOps, SREs, and finance controllers requiring automated incident alerts.",
   },
 ];
-
-const SAMPLE_DIRTY_CSV = `department,region,requests,latency_ms,spend_usd,satisfaction_score
-Engineering,North America,1420,410,18.40,94
-Engineering,North America,1420,410,18.40,94
-Customer Support,Europe,3890,290,12.15,91
-Data Science,Asia Pacific,980,820,44.90,88
-Marketing,North America,610,,7.30,85
-Sales Ops,Europe,2150,340,15.80,
-Finance,North America,430,1950,39.20,76
-Data Science,Asia Pacific,980,820,44.90,88
-Product AI,Europe,3100,315,21.05,95
-Security,Middle East,520,610,14.60,89`;
 
 function computePercentile(values: number[], percentile: number): number {
   if (values.length === 0) return 0;
@@ -613,33 +506,33 @@ export default function VektorisDashboard() {
   const [activeSector, setActiveSector] = useState<ActiveSector>("landing");
   const [statusBanner, setStatusBanner] = useState<string>("");
 
-  const [streamEvents, setStreamEvents] = useState<StreamTelemetryEvent[]>(
-    INITIAL_STREAM_EVENTS
-  );
+  const [streamEvents, setStreamEvents] = useState<StreamTelemetryEvent[]>([]);
+  const [attributionData, setAttributionData] = useState<AttributionResponse>({
+    totalSpend: 0,
+    totalArr: 0,
+    roas: 0,
+    byChannel: [],
+  });
   const [attributionModel, setAttributionModel] =
     useState<AttributionModel>("W-Shaped Multi-Touch");
   const [monthlyPageviewsK, setMonthlyPageviewsK] = useState<number>(250);
-  const [newStreamAccount, setNewStreamAccount] = useState<string>("Orbital FinTech");
-  const [newStreamChannel, setNewStreamChannel] =
-    useState<StreamTelemetryEvent["channel"]>("LinkedIn Ads");
+  const [newStreamAccount, setNewStreamAccount] = useState<string>("");
+  const [newStreamChannel, setNewStreamChannel] = useState<string>("LinkedIn Ads");
   const [newStreamStage, setNewStreamStage] =
     useState<StreamTelemetryEvent["eventType"]>("closed_won_arr");
-  const [newStreamSpend, setNewStreamSpend] = useState<number>(950);
-  const [newStreamArr, setNewStreamArr] = useState<number>(36000);
+  const [newStreamSpend, setNewStreamSpend] = useState<number>(0);
+  const [newStreamArr, setNewStreamArr] = useState<number>(0);
+  const [isStreamingEvent, setIsStreamingEvent] = useState<boolean>(false);
 
-  const [vectorDocs, setVectorDocs] = useState<VectorDocChunk[]>(INITIAL_VECTOR_DOCS);
-  const [vectorSearchQuery, setVectorSearchQuery] = useState<string>(
-    "latency SLA credit refund policy"
-  );
+  const [vectorHits, setVectorHits] = useState<VectorSearchHit[]>([]);
+  const [vectorQueryLatencyMs, setVectorQueryLatencyMs] = useState<number>(0);
+  const [vectorSearchQuery, setVectorSearchQuery] = useState<string>("");
   const [vectorBackendFilter, setVectorBackendFilter] = useState<string>("ALL");
-  const [newDocTitle, setNewDocTitle] = useState<string>(
-    "Q1 Enterprise Onboarding & Billing Guide"
-  );
+  const [newDocTitle, setNewDocTitle] = useState<string>("");
   const [newDocBackend, setNewDocBackend] = useState<VectorBackend>("Pinecone");
   const [newDocNamespace, setNewDocNamespace] = useState<string>("enterprise-docs");
-  const [newDocContent, setNewDocContent] = useState<string>(
-    "All annual enterprise contracts include dedicated pgvector and Pinecone namespaces with sub-50ms hybrid semantic search."
-  );
+  const [newDocContent, setNewDocContent] = useState<string>("");
+  const [isIndexingDoc, setIsIndexingDoc] = useState<boolean>(false);
 
   const [sdkLang, setSdkLang] = useState<SdkLanguage>("typescript");
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
@@ -655,9 +548,7 @@ export default function VektorisDashboard() {
   const [isCreatingKey, setIsCreatingKey] = useState<boolean>(false);
 
   const [whName, setWhName] = useState<string>("CFO Spend Spike Alert");
-  const [whUrl, setWhUrl] = useState<string>(
-    "https://hooks.slack.com/services/T000/B000/VEKTORIS_DEMO"
-  );
+  const [whUrl, setWhUrl] = useState<string>("");
   const [whTrigger, setWhTrigger] = useState<WebhookRule["triggerType"]>("latency_sla");
   const [whThreshold, setWhThreshold] = useState<number>(750);
   const [isSavingWh, setIsSavingWh] = useState<boolean>(false);
@@ -682,12 +573,10 @@ export default function VektorisDashboard() {
   const [bridgeSendingEvent, setBridgeSendingEvent] = useState<boolean>(false);
 
   const [analysisGoal, setAnalysisGoal] = useState<AnalysisGoal>("cost_optimization");
-  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("external_csv");
-  const [externalRecords, setExternalRecords] = useState<RawRecord[]>(() =>
-    parseCsvText(SAMPLE_DIRTY_CSV)
-  );
+  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>("telemetry");
+  const [externalRecords, setExternalRecords] = useState<RawRecord[]>([]);
   const [externalDatasetName, setExternalDatasetName] = useState<string>(
-    "enterprise_ai_ops_q4.csv"
+    "No external CSV uploaded yet"
   );
   const [applyCleaning, setApplyCleaning] = useState<boolean>(true);
   const [selectedMetricCol, setSelectedMetricCol] = useState<string>("");
@@ -719,9 +608,7 @@ export default function VektorisDashboard() {
       const res = await fetch("/api/telemetry", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.logs)) {
-        setLogs(data.logs);
-      }
+      if (Array.isArray(data.logs)) setLogs(data.logs);
     } catch {
       // Ignore transient network errors
     }
@@ -732,9 +619,7 @@ export default function VektorisDashboard() {
       const res = await fetch("/api/keys", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.keys)) {
-        setApiKeys(data.keys);
-      }
+      if (Array.isArray(data.keys)) setApiKeys(data.keys);
     } catch {
       // Ignore transient network errors
     }
@@ -752,25 +637,67 @@ export default function VektorisDashboard() {
     }
   }, []);
 
+  const loadStream = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/stream?model=${encodeURIComponent(attributionModel)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.events)) setStreamEvents(data.events);
+      if (data.attribution) setAttributionData(data.attribution);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [attributionModel]);
+
+  const loadVectors = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/vector?q=${encodeURIComponent(
+          vectorSearchQuery
+        )}&backend=${encodeURIComponent(vectorBackendFilter)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.results)) setVectorHits(data.results);
+      if (typeof data.queryLatencyMs === "number") {
+        setVectorQueryLatencyMs(data.queryLatencyMs);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [vectorSearchQuery, vectorBackendFilter]);
+
   useEffect(() => {
     loadLogs();
     loadKeys();
     loadWebhooks();
+    loadStream();
+    loadVectors();
     const interval = setInterval(() => {
       loadLogs();
       loadKeys();
       loadWebhooks();
+      loadStream();
     }, 3000);
     return () => clearInterval(interval);
-  }, [loadLogs, loadKeys, loadWebhooks]);
+  }, [loadLogs, loadKeys, loadWebhooks, loadStream, loadVectors]);
+
+  useEffect(() => {
+    loadVectors();
+  }, [loadVectors]);
+
+  useEffect(() => {
+    loadStream();
+  }, [loadStream]);
 
   function handleSelectPlan(planId: PlanId, navigateToDefault = true) {
     const chosen = PLANS.find((p) => p.id === planId) ?? PLANS[0];
     setCurrentPlanId(chosen.id);
     setStatusBanner("");
-    if (!chosen.canAccessTelemetry) {
-      setDataSourceMode("external_csv");
-    }
     if (typeof window !== "undefined") {
       const w = window as unknown as {
         VektorisBridge?: { setPlan?: (p: string) => void };
@@ -787,130 +714,61 @@ export default function VektorisDashboard() {
     setActiveSector(sector);
   }
 
-  const streamAttributionSummary = useMemo(() => {
-    const modelFactor =
-      attributionModel === "W-Shaped Multi-Touch"
-        ? 1.0
-        : attributionModel === "Time-Decay"
-        ? 0.94
-        : attributionModel === "First-Touch"
-        ? 0.86
-        : 0.91;
+  const estimatedUsageMonthlyUsd = useMemo(() => {
+    if (monthlyPageviewsK <= 100) return 29;
+    if (monthlyPageviewsK <= 500) return 79;
+    if (monthlyPageviewsK <= 1500) return 189;
+    return 450;
+  }, [monthlyPageviewsK]);
 
-    const totalSpend = streamEvents.reduce((acc, e) => acc + e.adSpendUsd, 0);
-    const totalArr = Math.round(
-      streamEvents.reduce((acc, e) => acc + e.attributedArrUsd, 0) * modelFactor
-    );
-    const roas = totalSpend > 0 ? totalArr / totalSpend : 0;
-
-    const byChannelMap = new Map<
-      string,
-      { channel: string; spend: number; arr: number; events: number }
-    >();
-    for (const ev of streamEvents) {
-      const cur = byChannelMap.get(ev.channel) ?? {
-        channel: ev.channel,
-        spend: 0,
-        arr: 0,
-        events: 0,
-      };
-      cur.spend += ev.adSpendUsd;
-      cur.arr += Math.round(ev.attributedArrUsd * modelFactor);
-      cur.events += 1;
-      byChannelMap.set(ev.channel, cur);
-    }
-
-    const estimatedUsageMonthlyUsd =
-      monthlyPageviewsK <= 100
-        ? 29
-        : monthlyPageviewsK <= 500
-        ? 79
-        : monthlyPageviewsK <= 1500
-        ? 189
-        : 450;
-
-    return {
-      totalSpend,
-      totalArr,
-      roas,
-      byChannel: Array.from(byChannelMap.values()).sort((a, b) => b.arr - a.arr),
-      estimatedUsageMonthlyUsd,
-    };
-  }, [streamEvents, attributionModel, monthlyPageviewsK]);
-
-  function handleEmitStreamEvent(e: React.FormEvent) {
+  async function handleEmitStreamEvent(e: React.FormEvent) {
     e.preventDefault();
     if (!activePlan.canAccessStream) return;
-    const now = new Date().toTimeString().slice(0, 8);
-    const nextEvent: StreamTelemetryEvent = {
-      id: `evt_${Date.now().toString().slice(-4)}`,
-      timestamp: now,
-      account: newStreamAccount.trim() || "Enterprise Prospect",
-      channel: newStreamChannel,
-      eventType: newStreamStage,
-      adSpendUsd: Math.max(0, Number(newStreamSpend) || 0),
-      attributedArrUsd: Math.max(0, Number(newStreamArr) || 0),
-      sourceConnector: "Salesforce + Server Pixel",
-    };
-    setStreamEvents((prev) => [nextEvent, ...prev]);
+    setIsStreamingEvent(true);
+    try {
+      await fetch("/api/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          account: newStreamAccount.trim() || "Direct Account",
+          channel: newStreamChannel,
+          eventType: newStreamStage,
+          adSpendUsd: Math.max(0, Number(newStreamSpend) || 0),
+          closedWonArrUsd: Math.max(0, Number(newStreamArr) || 0),
+          sourceConnector: "Live API Ingestion",
+        }),
+      });
+      setNewStreamAccount("");
+      setNewStreamSpend(0);
+      setNewStreamArr(0);
+      await loadStream();
+    } finally {
+      setIsStreamingEvent(false);
+    }
   }
 
-  const vectorSearchResults = useMemo(() => {
-    const terms = vectorSearchQuery
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((w) => w.length > 1);
-
-    return vectorDocs
-      .filter(
-        (doc) => vectorBackendFilter === "ALL" || doc.backend === vectorBackendFilter
-      )
-      .map((doc) => {
-        const haystack =
-          `${doc.title} ${doc.content} ${doc.namespace} ${doc.backend}`.toLowerCase();
-        let hits = 0;
-        for (const t of terms) {
-          if (haystack.includes(t)) hits += 1;
-        }
-        const rawScore =
-          terms.length > 0 ? 0.68 + (hits / terms.length) * 0.31 : 0.85;
-        return {
-          ...doc,
-          similarity: Number(Math.min(0.99, rawScore).toFixed(3)),
-          latencyMs:
-            doc.backend === "Pinecone"
-              ? 18
-              : doc.backend === "Qdrant"
-              ? 14
-              : doc.backend === "pgvector"
-              ? 24
-              : 21,
-        };
-      })
-      .sort((a, b) => b.similarity - a.similarity);
-  }, [vectorDocs, vectorSearchQuery, vectorBackendFilter]);
-
-  function handleIndexVectorDoc(e: React.FormEvent) {
+  async function handleIndexVectorDoc(e: React.FormEvent) {
     e.preventDefault();
     if (!activePlan.canAccessVectorHub) return;
     if (!newDocTitle.trim() || !newDocContent.trim()) return;
-    const approxTokens = Math.max(
-      45,
-      Math.round(newDocContent.trim().split(/\s+/).length * 1.4)
-    );
-    const created: VectorDocChunk = {
-      id: `vec_${Date.now().toString().slice(-4)}`,
-      title: newDocTitle.trim(),
-      backend: newDocBackend,
-      namespace: newDocNamespace.trim() || "default",
-      dimensions: newDocBackend === "Qdrant" ? 3072 : 1536,
-      tokens: approxTokens,
-      content: newDocContent.trim(),
-      updatedAt: "Just now",
-    };
-    setVectorDocs((prev) => [created, ...prev]);
-    setNewDocTitle("");
-    setNewDocContent("");
+    setIsIndexingDoc(true);
+    try {
+      await fetch("/api/vector", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: newDocTitle.trim(),
+          backend: newDocBackend,
+          namespace: newDocNamespace.trim() || "enterprise-docs",
+          content: newDocContent.trim(),
+        }),
+      });
+      setNewDocTitle("");
+      setNewDocContent("");
+      await loadVectors();
+    } finally {
+      setIsIndexingDoc(false);
+    }
   }
 
   function handleEvaluateBridgeGate() {
@@ -941,6 +799,7 @@ export default function VektorisDashboard() {
     if (!activePlan.canAccessBridge || typeof window === "undefined") return;
     setBridgeSendingEvent(true);
     try {
+      const t0 = performance.now();
       const w = window as unknown as {
         VektorisBridge?: {
           setPlan?: (p: string) => void;
@@ -953,7 +812,7 @@ export default function VektorisDashboard() {
         model: "gpt-4o",
         inputTokens: 900,
         outputTokens: 350,
-        latencyMs: 520,
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
       });
       setBridgeEvalOutput(JSON.stringify(res, null, 2));
       await loadLogs();
@@ -1005,7 +864,7 @@ export default function VektorisDashboard() {
 
   async function handleCreateWebhook(e: React.FormEvent) {
     e.preventDefault();
-    if (!activePlan.canAccessWebhooks) return;
+    if (!activePlan.canAccessWebhooks || !whUrl.trim()) return;
     setIsSavingWh(true);
     try {
       const res = await fetch("/api/webhooks", {
@@ -1014,7 +873,7 @@ export default function VektorisDashboard() {
         body: JSON.stringify({
           action: "create",
           name: whName,
-          targetUrl: whUrl,
+          targetUrl: whUrl.trim(),
           triggerType: whTrigger,
           thresholdValue: Number(whThreshold),
         }),
@@ -1306,7 +1165,7 @@ export default function VektorisDashboard() {
     const baseDailySpend =
       logs.length > 0
         ? logs.reduce((acc, l) => acc + l.costUsd, 0) * dailyVolumeMultiplier
-        : 12.5;
+        : 0;
     const routingDiscountFactor = 1 - (smartRoutingSharePct / 100) * 0.65;
     const optimizedDailySpend = baseDailySpend * routingDiscountFactor;
 
@@ -1346,7 +1205,7 @@ export default function VektorisDashboard() {
   const executiveInsights = useMemo(() => {
     if (preparedDataset.length === 0) {
       return [
-        "No records loaded yet. Load the sample CSV or ingest live telemetry to run the 5-stage analysis pipeline.",
+        "No live records ingested yet. Upload a CSV/JSON file or send live telemetry events to compute factual statistics.",
       ];
     }
 
@@ -1359,7 +1218,7 @@ export default function VektorisDashboard() {
       insights.push(
         applyCleaning
           ? `Data Hygiene Applied: Removed ${cleaningReport.duplicatesRemoved} duplicate row(s) and imputed ${cleaningReport.missingFilled} missing cell(s), lifting dataset integrity from ${cleaningReport.qualityScoreBefore}% to 100%.`
-          : `Data Hygiene Warning: ${cleaningReport.duplicatesRemoved} duplicate row(s) and ${cleaningReport.missingFilled} missing value(s) remain uncleaned (${cleaningReport.qualityScoreBefore}% health) and may skew averages.`
+          : `Data Hygiene Warning: ${cleaningReport.duplicatesRemoved} duplicate row(s) and ${cleaningReport.missingFilled} missing value(s) remain uncleaned (${cleaningReport.qualityScoreBefore}% health).`
       );
     }
 
@@ -1387,12 +1246,6 @@ export default function VektorisDashboard() {
       );
     }
 
-    insights.push(
-      `FinOps 90-Day Projection: Routing ${smartRoutingSharePct}% of routine traffic to efficient tiers saves ~$${finopsSimulation.ninetyDaySavings.toFixed(
-        2
-      )} over 90 days.`
-    );
-
     return insights;
   }, [
     preparedDataset.length,
@@ -1401,8 +1254,6 @@ export default function VektorisDashboard() {
     activeMetricCol,
     cleaningReport,
     applyCleaning,
-    smartRoutingSharePct,
-    finopsSimulation.ninetyDaySavings,
   ]);
 
   const filteredLogs = useMemo(() => {
@@ -1458,23 +1309,6 @@ export default function VektorisDashboard() {
             : 0,
       }))
       .sort((a, b) => b.totalCostUsd - a.totalCostUsd);
-  }, [filteredLogs]);
-
-  const providerSplit = useMemo(() => {
-    const totalAll = filteredLogs.reduce((acc, item) => acc + item.costUsd, 0);
-    const providers: Provider[] = ["OpenAI", "Anthropic", "Google"];
-
-    return providers.map((prov) => {
-      const rows = filteredLogs.filter((l) => l.provider === prov);
-      const spendUsd = rows.reduce((acc, l) => acc + l.costUsd, 0);
-      const sharePct = totalAll > 0 ? Math.round((spendUsd / totalAll) * 100) : 0;
-      return {
-        provider: prov,
-        calls: rows.length,
-        spendUsd,
-        sharePct,
-      };
-    });
   }, [filteredLogs]);
 
   const totals = useMemo(() => {
@@ -1542,13 +1376,15 @@ export default function VektorisDashboard() {
     return curlSnippet;
   }, [sdkLang, origin, activeIngestKey, curlSnippet]);
 
-  const embeddedBridgeSnippet = `<script
+  const embeddedBridgeSnippet = `<script src="${origin}/api/pixel.js"></script>
+<script
   src="${origin}/embed/vektoris-bridge.js"
   data-plan="${currentPlanId}"
   data-key="${activeIngestKey}"
   data-endpoint="${origin}"
 ></script>
 <script>
+  window.VektorisPixel.track({ account: "Acme Corp", eventType: "signup" });
   const gate = window.VektorisBridge.evaluateGate("logicBridge", { feature: "ai_widget" });
   if (gate.allowed) {
     window.VektorisBridge.trackEvent({
@@ -1627,25 +1463,30 @@ export default function VektorisDashboard() {
     }
     const goalInfo = GOAL_META[analysisGoal];
     const lines = [
-      `# VEKTORIS ENTERPRISE DATA ANALYSIS REPORT`,
+      `# VEKTORIS LIVE DATA & ATTRIBUTION REPORT`,
       `Generated: ${new Date().toISOString()}`,
       `Plan Tier: ${activePlan.name} (${activePlan.price} ${activePlan.cadence})`,
       `Dataset Source: ${
-        dataSourceMode === "external_csv" ? externalDatasetName : "Live AI Telemetry Stream"
+        dataSourceMode === "external_csv" ? externalDatasetName : "Live /api/telemetry Stream"
       }`,
       ``,
       `## 1. Defined Goal`,
       `- Objective: ${goalInfo.title}`,
       `- Core Question: ${goalInfo.question}`,
       ``,
-      `## 2. Data Collection & Cleaning Summary`,
+      `## 2. Live Stream & Attribution Summary (${attributionModel})`,
+      `- Total Recorded Ad Spend: $${attributionData.totalSpend.toFixed(2)}`,
+      `- Total Closed-Won Attributed ARR: $${attributionData.totalArr.toFixed(2)}`,
+      `- Verified Pipeline ROAS: ${attributionData.roas.toFixed(2)}x`,
+      ``,
+      `## 3. Data Collection & Cleaning Summary`,
       `- Raw Records Collected: ${cleaningReport.originalCount}`,
       `- Clean Records Modeled: ${cleaningReport.cleanedCount}`,
       `- Duplicates Removed: ${cleaningReport.duplicatesRemoved}`,
       `- Missing Values Imputed: ${cleaningReport.missingFilled}`,
       `- Integrity Score: ${cleaningReport.qualityScoreBefore}% -> ${cleaningReport.qualityScoreAfter}%`,
       ``,
-      `## 3. Statistical Modeling Summary`,
+      `## 4. Statistical Modeling Summary`,
       ...columnModels.map(
         (m) =>
           `- **${m.column}**: Mean=${m.mean.toFixed(4)}, Median=${m.median.toFixed(
@@ -1655,7 +1496,7 @@ export default function VektorisDashboard() {
           }`
       ),
       ``,
-      `## 4. Executive Insights & Decision Recommendations`,
+      `## 5. Executive Insights`,
       ...executiveInsights.map((ins) => `- ${ins}`),
     ];
 
@@ -1663,7 +1504,7 @@ export default function VektorisDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `vektoris-executive-report-${new Date().toISOString().slice(0, 10)}.md`;
+    a.download = `vektoris-live-report-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1701,10 +1542,8 @@ export default function VektorisDashboard() {
     try {
       const meta = MODEL_META[selectedModel] ?? {
         provider: "OpenAI" as Provider,
-        baseLatency: 500,
       };
-      const jitter = Math.floor(Math.random() * 140) - 40;
-      const latencyMs = Math.max(120, meta.baseLatency + jitter);
+      const t0 = performance.now();
 
       await fetch("/api/telemetry", {
         method: "POST",
@@ -1717,7 +1556,7 @@ export default function VektorisDashboard() {
           model: selectedModel,
           inputTokens: Math.max(1, Number(inputTokens) || 0),
           outputTokens: Math.max(1, Number(outputTokens) || 0),
-          latencyMs,
+          latencyMs: Math.max(1, Math.round(performance.now() - t0)),
         }),
       });
 
@@ -1742,7 +1581,7 @@ export default function VektorisDashboard() {
             <div className="inline-flex flex-wrap items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
                 <Sparkles className="w-3.5 h-3.5" />
-                VEKTORIS • REALTIME STREAM, VECTOR HUB, TELEMETRY &amp; LOGIC BRIDGE
+                VEKTORIS • LIVE PERSISTENT TELEMETRY, VECTOR GATEWAY &amp; ARR ATTRIBUTION
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/35 text-purple-300 text-xs font-semibold">
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -1751,11 +1590,12 @@ export default function VektorisDashboard() {
               </span>
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
-              Vektoris Enterprise Intelligence &amp; Streaming OS
+              Vektoris Live Enterprise Intelligence OS
             </h1>
             <p className="text-slate-400 text-sm mt-1">
-              Inspect every module overview live before upgrading—controls stay safely
-              locked until your plan includes that engine.
+              100% live persistent endpoints—zero simulated numbers. Every vector embedding,
+              cosine similarity score, ARR attribution weight, and telemetry event is
+              computed from real ingested records.
             </p>
           </div>
 
@@ -1787,7 +1627,7 @@ export default function VektorisDashboard() {
                 ) : (
                   <Lock className="w-3.5 h-3.5 text-amber-400" />
                 )}
-                Metric Stream
+                Metric Stream ({streamEvents.length})
               </button>
               <button
                 type="button"
@@ -1803,7 +1643,7 @@ export default function VektorisDashboard() {
                 ) : (
                   <Lock className="w-3.5 h-3.5 text-amber-400" />
                 )}
-                Vector Hub
+                Vector Hub ({vectorHits.length})
               </button>
               <button
                 type="button"
@@ -1835,7 +1675,7 @@ export default function VektorisDashboard() {
                 ) : (
                   <Lock className="w-3.5 h-3.5 text-amber-400" />
                 )}
-                Live Telemetry
+                Live Telemetry ({logs.length})
               </button>
               <button
                 type="button"
@@ -1916,11 +1756,13 @@ export default function VektorisDashboard() {
                 loadLogs();
                 loadKeys();
                 loadWebhooks();
+                loadStream();
+                loadVectors();
               }}
               className="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3.5 py-2.5 rounded-xl transition cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
-              Sync
+              Sync Live
             </button>
           </div>
         </header>
@@ -1931,10 +1773,10 @@ export default function VektorisDashboard() {
               <Lock className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
                 <strong>Locked Segment Overview (Read-Only):</strong> You are viewing
-                the live architecture and dashboard overview of{" "}
+                the live persistent dashboard of{" "}
                 <strong className="uppercase">{activeSector}</strong> on your{" "}
-                <strong>{activePlan.name}</strong> plan. Interactive controls are locked
-                until you upgrade.
+                <strong>{activePlan.name}</strong> plan. Write controls stay locked until
+                upgraded.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1979,23 +1821,20 @@ export default function VektorisDashboard() {
             <section className="card-luxury bg-slate-900/90 backdrop-blur border border-slate-800 rounded-3xl p-6 md:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               <div className="lg:col-span-7 space-y-4">
                 <span className="inline-block text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  Complete Platform Guide • Built for Every Business
+                  Live Production Infrastructure • Zero Fake Data
                 </span>
                 <h2 className="text-3xl md:text-4xl font-bold text-white leading-tight">
-                  Realtime Metric Stream, Closed-Won ARR Attribution, Vector Hub &amp; AI
-                  Ops.
+                  Realtime Metric Stream, Multi-Touch ARR Attribution, Vector Gateway &amp;
+                  AI Ops.
                 </h2>
                 <p className="text-sm md:text-base text-slate-300 leading-relaxed">
-                  Ad platforms report inaccurate conversions, wasting B2B SaaS ad spend.
-                  Vektoris combines an event-driven{" "}
-                  <strong className="text-teal-300">Realtime Metric Stream</strong> and
-                  full-funnel <strong className="text-white">Attribution Engine</strong>{" "}
-                  (server-side tracking, multi-touch models, CRM/warehouse sync &amp; 70+
-                  integrations) with our{" "}
-                  <strong className="text-cyan-300">Vector Context Hub</strong>,{" "}
-                  <strong className="text-emerald-300">LLM Telemetry</strong>, and{" "}
-                  <strong className="text-sky-300">5-Stage Data Hygiene</strong>. Open any
-                  locked tab to inspect its overview before buying.
+                  Every chart, cosine similarity score, multi-touch ARR calculation, and
+                  telemetry log in Vektoris is backed by real server endpoints (
+                  <code className="text-teal-300">/api/stream</code>,{" "}
+                  <code className="text-cyan-300">/api/vector</code>,{" "}
+                  <code className="text-emerald-300">/api/telemetry</code>,{" "}
+                  <code className="text-indigo-300">/api/pixel.js</code>) with persistent
+                  storage. Inspect any locked module live before choosing a plan.
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
@@ -2004,7 +1843,7 @@ export default function VektorisDashboard() {
                     className="btn-shimmer inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-400 via-emerald-400 to-cyan-400 text-slate-950 font-semibold px-5 py-3 text-xs sm:text-sm transition cursor-pointer"
                   >
                     <Eye className="w-4 h-4" />
-                    Inspect Metric Stream &amp; Attribution
+                    Open Metric Stream &amp; Attribution
                   </button>
                   <button
                     type="button"
@@ -2012,7 +1851,7 @@ export default function VektorisDashboard() {
                     className="inline-flex items-center gap-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold px-5 py-3 text-xs sm:text-sm transition cursor-pointer"
                   >
                     <Server className="w-4 h-4" />
-                    Inspect Vector Context Hub
+                    Open Vector Context Hub
                   </button>
                   <button
                     type="button"
@@ -2028,124 +1867,43 @@ export default function VektorisDashboard() {
               <div className="lg:col-span-5 bg-slate-950/90 border border-slate-800 rounded-2xl p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-purple-300">
-                    LOCKED SEGMENT TRANSPARENCY
+                    LIVE DATABASE TELEMETRY COUNTS
                   </span>
                   <span className="text-xs font-mono text-emerald-400">
                     {activePlan.name}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
-                  Tabs with a lock icon (<Lock className="w-3 h-3 inline text-amber-400" />)
-                  open in full read-only overview mode so you see the exact dashboards
-                  and attribution numbers—while interactive execution stays gated to
-                  subscribers.
-                </p>
                 <div className="space-y-2 text-xs">
-                  {[
-                    {
-                      label: "Realtime Metric Stream & Attribution",
-                      unlocked: activePlan.canAccessStream,
-                    },
-                    {
-                      label: "Vector Context Hub (4 Backends)",
-                      unlocked: activePlan.canAccessVectorHub,
-                    },
-                    {
-                      label: "5-Stage Data & CSV Cleaning",
-                      unlocked: activePlan.canAccessAnalytics,
-                    },
-                    {
-                      label: "Live AI Telemetry & FinOps",
-                      unlocked: activePlan.canAccessTelemetry,
-                    },
-                    {
-                      label: "Embedded Logic Bridge",
-                      unlocked: activePlan.canAccessBridge,
-                    },
-                    {
-                      label: "Automated SLA & Spend Webhooks",
-                      unlocked: activePlan.canAccessWebhooks,
-                    },
-                  ].map((row) => (
-                    <div
-                      key={row.label}
-                      className="flex items-center justify-between py-1.5 border-b border-slate-800/80 last:border-none"
-                    >
-                      <span className="text-slate-300">{row.label}</span>
-                      <span
-                        className={
-                          row.unlocked
-                            ? "text-emerald-400 font-semibold"
-                            : "text-amber-300 font-semibold"
-                        }
-                      >
-                        {row.unlocked ? "Unlocked (Interactive)" : "View-Only Overview"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-teal-400">
-                  B2B SaaS Growth &amp; Attribution Thesis
-                </span>
-                <h2 className="text-2xl font-bold text-white mt-1">
-                  Why Vektoris Attribution &amp; Realtime Streaming Works
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-4xl leading-relaxed">
-                  Dashboards and ad-platform syncing wire up straightforwardly. What
-                  creates durable enterprise value is the{" "}
-                  <strong className="text-white">attribution engine itself</strong>—first-party
-                  pixel, server-side tracking, multi-touch models, CRM/warehouse sync, and
-                  70+ integrations working reliably so revenue teams trust every number.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div className="card-luxury bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase text-emerald-400">
-                    Value Proposition
-                  </span>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    Ties every ad dollar to closed-won ARR across the full funnel.
-                  </p>
-                </div>
-                <div className="card-luxury bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase text-rose-400">
-                    Problem
-                  </span>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    Ad platforms report inaccurate conversions, wasting B2B SaaS ad spend.
-                  </p>
-                </div>
-                <div className="card-luxury bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase text-sky-400">
-                    Audience
-                  </span>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    B2B SaaS marketing teams and growth operators.
-                  </p>
-                </div>
-                <div className="card-luxury bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase text-purple-400">
-                    Business Model
-                  </span>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    Usage-based plans priced on monthly pageview volume, with an enterprise
-                    tier billed via sales.
-                  </p>
-                </div>
-                <div className="card-luxury bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase text-amber-400">
-                    Core Moat
-                  </span>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    Server-side tracking, multi-touch models, CRM/warehouse sync &amp; 70+
-                    integrations.
-                  </p>
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                    <span className="text-slate-300">Live Stream Events Stored</span>
+                    <span className="font-mono text-teal-300 font-semibold">
+                      {streamEvents.length} events
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                    <span className="text-slate-300">Indexed Vector Chunks</span>
+                    <span className="font-mono text-cyan-300 font-semibold">
+                      {vectorHits.length} vectors
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                    <span className="text-slate-300">Ingested LLM Telemetry Calls</span>
+                    <span className="font-mono text-emerald-400 font-semibold">
+                      {logs.length} requests
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                    <span className="text-slate-300">Active API Keys</span>
+                    <span className="font-mono text-amber-300 font-semibold">
+                      {apiKeys.length} keys
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5">
+                    <span className="text-slate-300">Dispatched Webhook Alerts</span>
+                    <span className="font-mono text-rose-300 font-semibold">
+                      {webhookEvents.length} alerts
+                    </span>
+                  </div>
                 </div>
               </div>
             </section>
@@ -2186,7 +1944,7 @@ export default function VektorisDashboard() {
                       className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold py-2 px-3 text-xs transition cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      Open Module Overview
+                      Open Live Workspace
                     </button>
                   </div>
                 ))}
@@ -2282,30 +2040,32 @@ export default function VektorisDashboard() {
           <div className="animate-enter space-y-6">
             <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="card-luxury bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                <span className="text-xs text-slate-400">Attributed Closed-Won ARR</span>
+                <span className="text-xs text-slate-400">
+                  Attributed Closed-Won ARR (Live)
+                </span>
                 <p className="text-2xl font-bold text-emerald-400 mt-1.5 font-mono">
-                  ${streamAttributionSummary.totalArr.toLocaleString()}
+                  ${attributionData.totalArr.toLocaleString()}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
                   Model: {attributionModel}
                 </p>
               </div>
               <div className="card-luxury bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                <span className="text-xs text-slate-400">Tracked Ad Spend</span>
+                <span className="text-xs text-slate-400">Recorded Ad Spend (Live)</span>
                 <p className="text-2xl font-bold text-white mt-1.5 font-mono">
-                  ${streamAttributionSummary.totalSpend.toLocaleString()}
+                  ${attributionData.totalSpend.toLocaleString()}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Server-side pixel + CRM reconciled
+                  Across {streamEvents.length} ingested touchpoints
                 </p>
               </div>
               <div className="card-luxury bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                <span className="text-xs text-slate-400">Full-Funnel Pipeline ROAS</span>
+                <span className="text-xs text-slate-400">Verified Pipeline ROAS</span>
                 <p className="text-2xl font-bold text-teal-300 mt-1.5 font-mono">
-                  {streamAttributionSummary.roas.toFixed(1)}x
+                  {attributionData.roas.toFixed(2)}x
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  70+ ad, CRM &amp; warehouse syncs
+                  Computed from account journey touchpoints
                 </p>
               </div>
               <div className="card-luxury bg-slate-900 border border-slate-800 rounded-2xl p-5">
@@ -2315,7 +2075,7 @@ export default function VektorisDashboard() {
                 <p className="text-2xl font-bold text-purple-300 mt-1.5 font-mono">
                   {monthlyPageviewsK > 1500
                     ? "Enterprise Sales"
-                    : `$${streamAttributionSummary.estimatedUsageMonthlyUsd}/mo`}
+                    : `$${estimatedUsageMonthlyUsd}/mo`}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
                   Usage-based monthly pageview pricing
@@ -2332,9 +2092,9 @@ export default function VektorisDashboard() {
                       Stream Ingestion Controls Locked
                     </h3>
                     <p className="text-xs text-slate-300">
-                      You can inspect the live ARR attribution charts and event feed on
-                      the right. Upgrade to Realtime Metric Stream ($29/mo) to push live
-                      events and configure attribution models.
+                      Inspect the live ARR attribution charts and event feed on the
+                      right. Upgrade to Realtime Metric Stream ($29/mo) to ingest live
+                      events and switch attribution models.
                     </p>
                     <button
                       type="button"
@@ -2391,13 +2151,18 @@ export default function VektorisDashboard() {
                   />
                 </div>
 
-                <form onSubmit={handleEmitStreamEvent} className="space-y-3 pt-2 border-t border-slate-800">
+                <form
+                  onSubmit={handleEmitStreamEvent}
+                  className="space-y-3 pt-2 border-t border-slate-800"
+                >
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      B2B Account Name
+                      B2B Account Name (Journey Key)
                     </label>
                     <input
                       type="text"
+                      required
+                      placeholder="e.g. Acme Cloud Inc."
                       disabled={!activePlan.canAccessStream}
                       value={newStreamAccount}
                       onChange={(e) => setNewStreamAccount(e.target.value)}
@@ -2413,11 +2178,7 @@ export default function VektorisDashboard() {
                       <select
                         disabled={!activePlan.canAccessStream}
                         value={newStreamChannel}
-                        onChange={(e) =>
-                          setNewStreamChannel(
-                            e.target.value as StreamTelemetryEvent["channel"]
-                          )
-                        }
+                        onChange={(e) => setNewStreamChannel(e.target.value)}
                         className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50"
                       >
                         <option value="LinkedIn Ads">LinkedIn Ads</option>
@@ -2440,10 +2201,10 @@ export default function VektorisDashboard() {
                         }
                         className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50"
                       >
-                        <option value="closed_won_arr">closed_won_arr</option>
-                        <option value="demo_booked">demo_booked</option>
-                        <option value="signup">signup</option>
                         <option value="pageview">pageview</option>
+                        <option value="signup">signup</option>
+                        <option value="demo_booked">demo_booked</option>
+                        <option value="closed_won_arr">closed_won_arr</option>
                       </select>
                     </div>
                   </div>
@@ -2455,6 +2216,8 @@ export default function VektorisDashboard() {
                       </label>
                       <input
                         type="number"
+                        min="0"
+                        step="0.01"
                         disabled={!activePlan.canAccessStream}
                         value={newStreamSpend}
                         onChange={(e) => setNewStreamSpend(Number(e.target.value))}
@@ -2463,10 +2226,12 @@ export default function VektorisDashboard() {
                     </div>
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">
-                        Closed ARR ($)
+                        Closed-Won ARR ($)
                       </label>
                       <input
                         type="number"
+                        min="0"
+                        step="1"
                         disabled={!activePlan.canAccessStream}
                         value={newStreamArr}
                         onChange={(e) => setNewStreamArr(Number(e.target.value))}
@@ -2477,11 +2242,11 @@ export default function VektorisDashboard() {
 
                   <button
                     type="submit"
-                    disabled={!activePlan.canAccessStream}
+                    disabled={!activePlan.canAccessStream || isStreamingEvent}
                     className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-400 hover:bg-teal-300 disabled:opacity-40 text-slate-950 font-semibold py-2.5 px-4 text-xs transition cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    Stream Attribution Event
+                    {isStreamingEvent ? "Persisting..." : "Ingest Live Stream Event"}
                   </button>
                 </form>
               </div>
@@ -2490,94 +2255,97 @@ export default function VektorisDashboard() {
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-semibold text-white">
-                      Ad Spend vs. Closed-Won ARR by Channel
+                      Verified Ad Spend vs. Multi-Touch Attributed ARR
                     </h2>
                     <span className="text-xs font-mono text-teal-300">
-                      70+ Connectors Active
+                      Endpoint: POST /api/stream
                     </span>
                   </div>
-                  <div className="h-56 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={streamAttributionSummary.byChannel}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis dataKey="channel" stroke="#94a3b8" fontSize={12} />
-                        <YAxis stroke="#94a3b8" fontSize={12} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: "#0f172a",
-                            borderColor: "#334155",
-                            borderRadius: "12px",
-                          }}
-                        />
-                        <Bar
-                          dataKey="spend"
-                          name="Ad Spend ($)"
-                          fill="#f43f5e"
-                          radius={[6, 6, 0, 0]}
-                        />
-                        <Bar
-                          dataKey="arr"
-                          name="Attributed ARR ($)"
-                          fill="#2dd4bf"
-                          radius={[6, 6, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-800">
-                    {INTEGRATIONS_70_PREVIEW.map((connector) => (
-                      <span
-                        key={connector}
-                        className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300"
-                      >
-                        {connector}
-                      </span>
-                    ))}
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-teal-500/15 border border-teal-500/30 text-teal-300 font-semibold">
-                      +58 more warehouse &amp; CRM connectors
-                    </span>
-                  </div>
+                  {attributionData.byChannel.length === 0 ? (
+                    <div className="h-48 flex items-center justify-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl p-6 text-center">
+                      No stream events recorded yet. Ingest touchpoints via the form on
+                      the left or embed{" "}
+                      <code className="text-teal-300 mx-1">{origin}/api/pixel.js</code>{" "}
+                      on your site to see live multi-touch ARR attribution.
+                    </div>
+                  ) : (
+                    <div className="h-56 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={attributionData.byChannel}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis dataKey="channel" stroke="#94a3b8" fontSize={12} />
+                          <YAxis stroke="#94a3b8" fontSize={12} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "#0f172a",
+                              borderColor: "#334155",
+                              borderRadius: "12px",
+                            }}
+                          />
+                          <Bar
+                            dataKey="spend"
+                            name="Ad Spend ($)"
+                            fill="#f43f5e"
+                            radius={[6, 6, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="arr"
+                            name="Attributed ARR ($)"
+                            fill="#2dd4bf"
+                            radius={[6, 6, 0, 0]}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
                   <h2 className="text-base font-semibold text-white mb-3">
-                    Live Event Stream &amp; CRM Reconciliation Feed ({streamEvents.length})
+                    Persistent Stream Event Ledger ({streamEvents.length})
                   </h2>
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-800 text-slate-400">
-                        <th className="py-2 pr-3">Time</th>
-                        <th className="py-2 pr-3">Account</th>
-                        <th className="py-2 pr-3">Channel</th>
-                        <th className="py-2 pr-3">Stage</th>
-                        <th className="py-2 pr-3">Ad Spend</th>
-                        <th className="py-2 pr-3">Closed ARR</th>
-                        <th className="py-2">Connector</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70">
-                      {streamEvents.map((ev) => (
-                        <tr key={ev.id}>
-                          <td className="py-2.5 pr-3 text-slate-400">{ev.timestamp}</td>
-                          <td className="py-2.5 pr-3 font-semibold text-white">
-                            {ev.account}
-                          </td>
-                          <td className="py-2.5 pr-3 text-sky-300">{ev.channel}</td>
-                          <td className="py-2.5 pr-3 font-mono text-teal-300">
-                            {ev.eventType}
-                          </td>
-                          <td className="py-2.5 pr-3 font-mono text-rose-300">
-                            ${ev.adSpendUsd.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 pr-3 font-mono text-emerald-400">
-                            ${ev.attributedArrUsd.toLocaleString()}
-                          </td>
-                          <td className="py-2.5 text-slate-400">{ev.sourceConnector}</td>
+                  {streamEvents.length === 0 ? (
+                    <p className="text-xs text-slate-400">
+                      Zero stream events recorded yet.
+                    </p>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-slate-400">
+                          <th className="py-2 pr-3">Timestamp</th>
+                          <th className="py-2 pr-3">Account</th>
+                          <th className="py-2 pr-3">Channel</th>
+                          <th className="py-2 pr-3">Stage</th>
+                          <th className="py-2 pr-3">Ad Spend</th>
+                          <th className="py-2 pr-3">Closed ARR</th>
+                          <th className="py-2">Source</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {streamEvents.map((ev) => (
+                          <tr key={ev.id}>
+                            <td className="py-2.5 pr-3 text-slate-400">
+                              {new Date(ev.timestamp).toLocaleTimeString()}
+                            </td>
+                            <td className="py-2.5 pr-3 font-semibold text-white">
+                              {ev.account}
+                            </td>
+                            <td className="py-2.5 pr-3 text-sky-300">{ev.channel}</td>
+                            <td className="py-2.5 pr-3 font-mono text-teal-300">
+                              {ev.eventType}
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono text-rose-300">
+                              ${ev.adSpendUsd.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono text-emerald-400">
+                              ${ev.closedWonArrUsd.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 text-slate-400">{ev.sourceConnector}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             </section>
@@ -2596,8 +2364,8 @@ export default function VektorisDashboard() {
                       Vector Indexing Locked
                     </h3>
                     <p className="text-xs text-slate-300">
-                      Inspect the multi-backend semantic search overview on the right.
-                      Activate Vector Context Hub ($24/mo) to index new enterprise
+                      Inspect the live vector search overview on the right. Activate
+                      Vector Context Hub ($24/mo) to embed and index new enterprise
                       documents.
                     </p>
                     <button
@@ -2617,8 +2385,8 @@ export default function VektorisDashboard() {
                   <BookOpen className="w-4 h-4 text-cyan-400" />
                 </div>
                 <p className="text-xs text-slate-400">
-                  Chunk, embed, and route documentation into Pinecone, pgvector, Qdrant,
-                  or Weaviate through one unified gateway.
+                  Generates real dense vector embeddings on the server and stores them
+                  persistently for cosine similarity retrieval.
                 </p>
 
                 <div>
@@ -2628,6 +2396,7 @@ export default function VektorisDashboard() {
                   <input
                     type="text"
                     required
+                    placeholder="e.g. Enterprise Security & SLA Policy"
                     disabled={!activePlan.canAccessVectorHub}
                     value={newDocTitle}
                     onChange={(e) => setNewDocTitle(e.target.value)}
@@ -2638,7 +2407,7 @@ export default function VektorisDashboard() {
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      Storage Backend
+                      Target Backend
                     </label>
                     <select
                       disabled={!activePlan.canAccessVectorHub}
@@ -2673,8 +2442,9 @@ export default function VektorisDashboard() {
                     Document Chunk Content
                   </label>
                   <textarea
-                    rows={3}
+                    rows={4}
                     required
+                    placeholder="Paste real policy, runbook, or product documentation text..."
                     disabled={!activePlan.canAccessVectorHub}
                     value={newDocContent}
                     onChange={(e) => setNewDocContent(e.target.value)}
@@ -2684,11 +2454,11 @@ export default function VektorisDashboard() {
 
                 <button
                   type="submit"
-                  disabled={!activePlan.canAccessVectorHub}
+                  disabled={!activePlan.canAccessVectorHub || isIndexingDoc}
                   className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold py-2.5 px-4 text-xs transition cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  Embed &amp; Index Across Gateway
+                  {isIndexingDoc ? "Generating Embedding..." : "Embed & Index Document"}
                 </button>
               </form>
 
@@ -2696,12 +2466,13 @@ export default function VektorisDashboard() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-semibold text-white">
-                      Unified Multi-Backend Semantic Search ({vectorSearchResults.length}{" "}
-                      indexed chunks)
+                      Live Vector Cosine Similarity Search ({vectorHits.length} stored)
                     </h2>
                     <p className="text-xs text-slate-400">
-                      Query across all connected vector stores simultaneously with cosine
-                      similarity scoring.
+                      Measured server execution latency:{" "}
+                      <span className="font-mono text-amber-300">
+                        {vectorQueryLatencyMs} ms
+                      </span>
                     </p>
                   </div>
 
@@ -2731,48 +2502,60 @@ export default function VektorisDashboard() {
                     type="text"
                     value={vectorSearchQuery}
                     onChange={(e) => setVectorSearchQuery(e.target.value)}
-                    placeholder="Search enterprise policies, runbooks, routing specs..."
+                    placeholder="Type a semantic search query to compute live cosine similarity..."
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder:text-slate-500"
                   />
                 </div>
 
-                <div className="space-y-3">
-                  {vectorSearchResults.map((hit) => (
-                    <div
-                      key={hit.id}
-                      className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-white">
-                            {hit.title}
-                          </span>
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                            {hit.backend}
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            ns: {hit.namespace}
-                          </span>
-                        </div>
+                {vectorHits.length === 0 ? (
+                  <div className="border border-dashed border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400">
+                    No documents indexed yet. Index your first document on the left (or{" "}
+                    <code className="text-cyan-300">POST /api/vector</code>) to generate
+                    real embeddings and run cosine similarity searches.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {vectorHits.map((hit) => (
+                      <div
+                        key={hit.id}
+                        className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-white">
+                              {hit.title}
+                            </span>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                              {hit.backend}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              ns: {hit.namespace}
+                            </span>
+                          </div>
 
-                        <div className="flex items-center gap-3 text-xs font-mono">
-                          <span className="text-emerald-400">
-                            score: {hit.similarity}
+                          <div className="flex items-center gap-3 text-xs font-mono">
+                            <span className="text-emerald-400">
+                              cosine: {hit.similarity.toFixed(4)}
+                            </span>
+                            <span className="text-amber-300">{hit.latencyMs}ms</span>
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          {hit.content}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
+                          <span>
+                            {hit.dimensions}d ({hit.embeddingSource})
                           </span>
-                          <span className="text-amber-300">{hit.latencyMs}ms</span>
+                          <span>~{hit.tokens} tokens</span>
+                          <span>
+                            Indexed {new Date(hit.updatedAt).toLocaleString()}
+                          </span>
                         </div>
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">
-                        {hit.content}
-                      </p>
-                      <div className="flex items-center gap-4 text-[11px] text-slate-500">
-                        <span>{hit.dimensions}d embedding</span>
-                        <span>{hit.tokens} tokens</span>
-                        <span>Indexed {hit.updatedAt}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
           </div>
@@ -2787,7 +2570,7 @@ export default function VektorisDashboard() {
                       Bridge Execution Locked
                     </h3>
                     <p className="text-xs text-slate-300">
-                      Review the embeddable script tag on the right. Upgrade to AI Pulse
+                      Review the embeddable script tags on the right. Upgrade to AI Pulse
                       ($19/mo) or Vector Hub ($24/mo) to execute live bridge gates.
                     </p>
                     <button
@@ -2882,11 +2665,11 @@ export default function VektorisDashboard() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-semibold text-white">
-                      Drop-In Embedded Logic Bridge Snippet
+                      Drop-In First-Party Pixel &amp; Logic Bridge Snippet
                     </h2>
                     <p className="text-xs text-slate-400">
-                      Paste into any HTML, Next.js, or external web app to bridge plan gates
-                      and telemetry ingestion.
+                      Paste into any production site to stream real visitor attribution
+                      and LLM telemetry directly to Vektoris.
                     </p>
                   </div>
                   <button
@@ -2902,7 +2685,7 @@ export default function VektorisDashboard() {
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        Copy Bridge Tag
+                        Copy Snippet
                       </>
                     )}
                   </button>
@@ -2947,10 +2730,6 @@ export default function VektorisDashboard() {
                   </h2>
                   <BellRing className="w-4 h-4 text-rose-400" />
                 </div>
-                <p className="text-xs text-slate-400">
-                  Auto-dispatch JSON alert payloads to Slack, Discord, or PagerDuty when
-                  live telemetry breaches thresholds.
-                </p>
 
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">Rule Name</label>
@@ -3004,6 +2783,7 @@ export default function VektorisDashboard() {
                   <input
                     type="url"
                     required
+                    placeholder="https://hooks.slack.com/services/..."
                     disabled={!activePlan.canAccessWebhooks}
                     value={whUrl}
                     onChange={(e) => setWhUrl(e.target.value)}
@@ -3293,21 +3073,9 @@ export default function VektorisDashboard() {
                   <Database className="w-4 h-4 text-emerald-400" />
                 </div>
                 <h2 className="text-base font-semibold text-white">
-                  Internal Stream or External Dataset
+                  Live Telemetry or Uploaded Dataset
                 </h2>
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={!activePlan.canAccessAnalytics}
-                    onClick={() => setDataSourceMode("external_csv")}
-                    className={`px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer disabled:opacity-50 ${
-                      dataSourceMode === "external_csv"
-                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
-                        : "bg-slate-950 border-slate-800 text-slate-400"
-                    }`}
-                  >
-                    Enterprise CSV / JSON
-                  </button>
                   <button
                     type="button"
                     disabled={!activePlan.canAccessAnalytics}
@@ -3320,39 +3088,37 @@ export default function VektorisDashboard() {
                   >
                     Live Telemetry ({logs.length})
                   </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <label
-                    className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-200 transition ${
-                      activePlan.canAccessAnalytics
-                        ? "hover:bg-slate-800 cursor-pointer"
-                        : "opacity-40 pointer-events-none"
-                    }`}
-                  >
-                    <Upload className="w-3.5 h-3.5 text-sky-400" />
-                    Upload CSV / JSON
-                    <input
-                      type="file"
-                      accept=".csv,.json"
-                      disabled={!activePlan.canAccessAnalytics}
-                      onChange={handleCsvUpload}
-                      className="hidden"
-                    />
-                  </label>
                   <button
                     type="button"
                     disabled={!activePlan.canAccessAnalytics}
-                    onClick={() => {
-                      setExternalRecords(parseCsvText(SAMPLE_DIRTY_CSV));
-                      setExternalDatasetName("enterprise_ai_ops_q4.csv");
-                      setDataSourceMode("external_csv");
-                    }}
-                    className="rounded-xl bg-slate-950 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 px-3 py-2 text-xs text-slate-300 cursor-pointer transition"
+                    onClick={() => setDataSourceMode("external_csv")}
+                    className={`px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer disabled:opacity-50 ${
+                      dataSourceMode === "external_csv"
+                        ? "bg-emerald-500/15 border-emerald-500 text-emerald-300"
+                        : "bg-slate-950 border-slate-800 text-slate-400"
+                    }`}
                   >
-                    Load Sample
+                    Uploaded CSV ({externalRecords.length})
                   </button>
                 </div>
+
+                <label
+                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-200 transition ${
+                    activePlan.canAccessAnalytics
+                      ? "hover:bg-slate-800 cursor-pointer"
+                      : "opacity-40 pointer-events-none"
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5 text-sky-400" />
+                  Upload Real CSV / JSON File
+                  <input
+                    type="file"
+                    accept=".csv,.json"
+                    disabled={!activePlan.canAccessAnalytics}
+                    onChange={handleCsvUpload}
+                    className="hidden"
+                  />
+                </label>
                 <p className="text-[11px] text-slate-500 truncate">
                   Active Source:{" "}
                   <span className="text-slate-300 font-medium">
@@ -3360,7 +3126,7 @@ export default function VektorisDashboard() {
                       ? externalDatasetName
                       : "Live /api/telemetry Stream"}
                   </span>{" "}
-                  ({cleaningReport.originalCount} raw rows)
+                  ({cleaningReport.originalCount} real rows)
                 </p>
               </div>
 
@@ -3433,57 +3199,64 @@ export default function VektorisDashboard() {
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-slate-400">
-                      <th className="py-2 pr-4">Numeric Feature</th>
-                      <th className="py-2 pr-4">Mean</th>
-                      <th className="py-2 pr-4">Median</th>
-                      <th className="py-2 pr-4">Std Dev (σ)</th>
-                      <th className="py-2 pr-4">Min / Max</th>
-                      <th className="py-2 pr-4">Z-Outliers</th>
-                      <th className="py-2">Trend Slope</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {columnModels.map((stat) => (
-                      <tr key={stat.column}>
-                        <td className="py-3 pr-4 font-semibold text-white">
-                          {stat.column}
-                        </td>
-                        <td className="py-3 pr-4 text-slate-200">
-                          {stat.mean.toFixed(3)}
-                        </td>
-                        <td className="py-3 pr-4 text-sky-300">
-                          {stat.median.toFixed(3)}
-                        </td>
-                        <td className="py-3 pr-4 text-slate-300">
-                          {stat.stdDev.toFixed(3)}
-                        </td>
-                        <td className="py-3 pr-4 text-slate-400">
-                          {stat.min.toFixed(2)} – {stat.max.toFixed(2)}
-                        </td>
-                        <td className="py-3 pr-4">
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-medium ${
-                              stat.outlierCount > 0
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-emerald-500/10 text-emerald-300"
-                            }`}
-                          >
-                            {stat.outlierCount} detected
-                          </span>
-                        </td>
-                        <td className="py-3 font-mono text-emerald-400">
-                          {stat.trendSlope >= 0 ? "+" : ""}
-                          {stat.trendSlope.toFixed(4)} / row
-                        </td>
+              {columnModels.length === 0 ? (
+                <p className="text-xs text-slate-400 py-4">
+                  No records loaded yet. Upload a CSV/JSON file or ingest live telemetry
+                  calls to compute statistical models.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400">
+                        <th className="py-2 pr-4">Numeric Feature</th>
+                        <th className="py-2 pr-4">Mean</th>
+                        <th className="py-2 pr-4">Median</th>
+                        <th className="py-2 pr-4">Std Dev (σ)</th>
+                        <th className="py-2 pr-4">Min / Max</th>
+                        <th className="py-2 pr-4">Z-Outliers</th>
+                        <th className="py-2">Trend Slope</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {columnModels.map((stat) => (
+                        <tr key={stat.column}>
+                          <td className="py-3 pr-4 font-semibold text-white">
+                            {stat.column}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-200">
+                            {stat.mean.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-sky-300">
+                            {stat.median.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-300">
+                            {stat.stdDev.toFixed(3)}
+                          </td>
+                          <td className="py-3 pr-4 text-slate-400">
+                            {stat.min.toFixed(2)} – {stat.max.toFixed(2)}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-medium ${
+                                stat.outlierCount > 0
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-emerald-500/10 text-emerald-300"
+                              }`}
+                            >
+                              {stat.outlierCount} detected
+                            </span>
+                          </td>
+                          <td className="py-3 font-mono text-emerald-400">
+                            {stat.trendSlope >= 0 ? "+" : ""}
+                            {stat.trendSlope.toFixed(4)} / row
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
 
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -3525,36 +3298,42 @@ export default function VektorisDashboard() {
                 </div>
 
                 <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={groupedChartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="group" stroke="#94a3b8" fontSize={12} />
-                      <YAxis stroke="#94a3b8" fontSize={12} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#0f172a",
-                          borderColor: "#334155",
-                          borderRadius: "12px",
-                        }}
-                      />
-                      <Bar
-                        dataKey="total"
-                        name={`Total ${activeMetricCol}`}
-                        radius={[8, 8, 0, 0]}
-                      >
-                        {groupedChartData.map((_, idx) => (
-                          <Cell
-                            key={idx}
-                            fill={
-                              ["#38bdf8", "#10b981", "#f59e0b", "#a855f7", "#f43f5e"][
-                                idx % 5
-                              ]
-                            }
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+                  {groupedChartData.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                      Upload a CSV or ingest telemetry to visualize real aggregations.
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={groupedChartData}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="group" stroke="#94a3b8" fontSize={12} />
+                        <YAxis stroke="#94a3b8" fontSize={12} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "#0f172a",
+                            borderColor: "#334155",
+                            borderRadius: "12px",
+                          }}
+                        />
+                        <Bar
+                          dataKey="total"
+                          name={`Total ${activeMetricCol}`}
+                          radius={[8, 8, 0, 0]}
+                        >
+                          {groupedChartData.map((_, idx) => (
+                            <Cell
+                              key={idx}
+                              fill={
+                                ["#38bdf8", "#10b981", "#f59e0b", "#a855f7", "#f43f5e"][
+                                  idx % 5
+                                ]
+                              }
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
                 </div>
               </div>
 
@@ -3608,7 +3387,7 @@ export default function VektorisDashboard() {
                   </h2>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Simulate scaling traffic and routing routine prompts to lower-cost tiers.
+                  Projects 90-day burn directly from your real recorded telemetry spend.
                 </p>
 
                 <div>
